@@ -983,6 +983,29 @@ html {
   to { transform: scaleX(1); }
 }
 
+/* ---------- Selective 3D hero (CSS-only perspective & tilt) ---------- */
+.rd-3d-stage {
+  perspective: 1200px;
+}
+.rd-3d-tilt {
+  transform-style: preserve-3d;
+  transform: rotateX(var(--rd-rx, 0deg)) rotateY(var(--rd-ry, 0deg));
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+.rd-3d-lane {
+  transform-style: preserve-3d;
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), border-color 150ms ease, box-shadow 200ms ease;
+}
+@media (hover: hover) {
+  .rd-3d-lane:hover {
+    transform: translate3d(0, -2px, 14px);
+  }
+}
+.rd-3d-lane[data-active="true"] {
+  transform: translate3d(0, -2px, 18px);
+}
+
 /* ---------- Reduced motion: everything above stands still ---------- */
 @media (prefers-reduced-motion: reduce) {
   .rd-aurora::before,
@@ -1008,5 +1031,17 @@ html {
   .rd-glow.rd-card-hover:hover,
   .rd-cta-glow:hover {
     transform: none;
+  }
+  .rd-3d-stage {
+    perspective: none !important;
+  }
+  .rd-3d-tilt,
+  .rd-3d-lane,
+  .rd-3d-lane:hover,
+  .rd-3d-lane[data-active="true"] {
+    transform: none !important;
+    transform-style: flat !important;
+    transition: none !important;
+    will-change: auto !important;
   }
 }

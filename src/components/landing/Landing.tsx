@@ -14,7 +14,7 @@
  * text to the model provider, and that is stated plainly.
  */
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   LayoutGrid,
   Languages,
@@ -27,6 +27,7 @@ import {
   X,
 } from "lucide-react";
 import { LogoMark, Stamp } from "@/components/shared/bits";
+import { ACTION_META } from "@/types/reviewdesk";
 import SkewInText from "@/components/originkit/SkewInText";
 import LabelSlideButton from "@/components/originkit/LabelSlideButton";
 import SpotlightText from "@/components/originkit/SpotlightText";
@@ -145,150 +146,323 @@ function SectionHead({
 }
 
 /* ------------------------------------------------------------------ */
-/* Product mockup: the desk, with sample data from the demo inbox.    */
-/* Decorative and aria-hidden; the caption below it is the real text. */
+/* Product mockup: selective 3D triage stage + interactive desk shot. */
+/* Full SSR HTML readability; reduced-motion flattens 3D transforms.  */
 /* ------------------------------------------------------------------ */
+interface HeroPreviewItem {
+  id: string;
+  stars: number;
+  author: string;
+  date: string;
+  shortText: string;
+  fullText: string;
+  stamp: "reply" | "reply_needs_owner" | "hold" | "report";
+  reason: string;
+  draft?: string;
+  wordLabel?: string;
+  checklist?: string[];
+  reportNote?: string;
+}
+
+const HERO_PREVIEW_ITEMS: HeroPreviewItem[] = [
+  {
+    id: "reply",
+    stars: 5,
+    author: "Amina K.",
+    date: "2026-10-18",
+    shortText: "Great biryani and quick service. Will come again!",
+    fullText: "Great biryani and quick service. Will come again!",
+    stamp: "reply",
+    reason: "Clear 5-star praise with a specific dish mentioned. Safe to reply publicly.",
+    draft:
+      "Thank you for visiting us, Amina! Glad the biryani and quick service hit the mark. We look forward to welcoming you back soon. Imran, Spice Corner",
+    wordLabel: "27 words · on target",
+  },
+  {
+    id: "reply_needs_owner",
+    stars: 2,
+    author: "Demo Reviewer",
+    date: "2026-10-17",
+    shortText: "Biryani was cold when it arrived. Very disappointed.",
+    fullText: "Biryani was cold when it arrived. Very disappointed, the food is usually good.",
+    stamp: "reply_needs_owner",
+    reason:
+      "A real complaint, not spam. The draft acknowledges it and offers no compensation you did not allow.",
+    draft:
+      "We are sorry the biryani reached you cold. That is not how we want food to leave our kitchen. Send us your order details and we will make it right on your next visit. Imran, Spice Corner",
+    wordLabel: "36 words · on target",
+  },
+  {
+    id: "hold",
+    stars: 1,
+    author: "Bilal S.",
+    date: "2026-10-16",
+    shortText: "Found plastic in my takeaway box and felt unwell afterwards.",
+    fullText: "Found plastic in my takeaway box and felt unwell afterwards. Needs checking.",
+    stamp: "hold",
+    reason: "Health or safety claim detected. Held out of public reply until the owner checks.",
+    checklist: [
+      "Check kitchen prep logs for the takeaway shift",
+      "Do not admit legal or medical fault in a public reply",
+    ],
+  },
+  {
+    id: "report",
+    stars: 1,
+    author: "PromoBot99",
+    date: "2026-10-15",
+    shortText: "WIN FREE COUPONS, click the link in my profile now.",
+    fullText: "WIN FREE COUPONS, click the link in my profile now.",
+    stamp: "report",
+    reason: "Promotional spam not describing a customer visit.",
+    reportNote:
+      "Off-topic promotional text directing users to an external link in the reviewer profile, not a customer experience at this business.",
+  },
+];
+
+const HERO_LANE_ORDER: HeroPreviewItem["stamp"][] = [
+  "reply",
+  "reply_needs_owner",
+  "hold",
+  "report",
+];
+
 function ProductMockup() {
-  const inboxRows = [
-    { stars: 5, text: "Great biryani and quick service. Will come again!", stamp: "reply" },
-    {
-      stars: 2,
-      text: "Biryani was cold when it arrived. Very disappointed.",
-      stamp: "reply",
-      selected: true,
-    },
-    { stars: 4, text: "Best karahi in town. Ahmed took care of us.", stamp: "reply_needs_owner" },
-    { stars: 1, text: "WIN FREE COUPONS, click the link in my profile now.", stamp: "report" },
-  ];
+  const [activeLane, setActiveLane] = useState<HeroPreviewItem["stamp"]>("reply_needs_owner");
+  const stageRef = useRef<HTMLDivElement>(null);
+
+  const activeItem =
+    HERO_PREVIEW_ITEMS.find((item) => item.stamp === activeLane) ?? HERO_PREVIEW_ITEMS[1];
+  const activeMeta = ACTION_META[activeItem.stamp] ?? ACTION_META.reply_needs_owner;
+
+  function handlePointerMove(e: React.PointerEvent<HTMLDivElement>) {
+    const el = stageRef.current;
+    if (!el) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const rect = el.getBoundingClientRect();
+    const px = (e.clientX - rect.left) / rect.width - 0.5;
+    const py = (e.clientY - rect.top) / rect.height - 0.5;
+    el.style.setProperty("--rd-rx", `${(-py * 4).toFixed(2)}deg`);
+    el.style.setProperty("--rd-ry", `${(px * 5).toFixed(2)}deg`);
+  }
+
+  function handlePointerLeave() {
+    const el = stageRef.current;
+    if (!el) return;
+    el.style.setProperty("--rd-rx", "0deg");
+    el.style.setProperty("--rd-ry", "0deg");
+  }
+
   return (
-    <div className="rd-window-xl rd-shadow-float overflow-hidden text-left">
-      {/* browser chrome */}
-      <div className="flex items-center gap-3 border-b border-base-300 bg-base-200 px-4 py-2.5">
-        <div className="flex gap-1.5">
-          <span className="h-2.5 w-2.5 rounded-full bg-base-300" />
-          <span className="h-2.5 w-2.5 rounded-full bg-base-300" />
-          <span className="h-2.5 w-2.5 rounded-full bg-base-300" />
-        </div>
-        <div className="rounded-md border border-base-300 bg-base-100 px-4 py-1 font-mono text-[0.7rem] text-[#6B7280]">
-          reviewdesk.app/desk
-        </div>
-        <span className="w-10" />
-      </div>
-      {/* app bar */}
-      <div className="flex items-center justify-between gap-3 border-b border-base-300 px-4 py-2">
-        <div className="flex items-center gap-2">
-          <LogoMark size={18} />
-          <span className="text-sm font-semibold tracking-[-0.01em] text-[#111827]">
-            ReviewDesk
-          </span>
-        </div>
-        <div className="hidden items-center gap-1 sm:flex">
-          {["Desk", "Autopilot", "Ledger", "Settings"].map((t, i) => (
-            <span
-              key={t}
-              className={
-                i === 0
-                  ? "rounded-md bg-base-200 px-2.5 py-1 font-mono text-[0.68rem] font-bold uppercase tracking-[0.04em] text-[#111827]"
-                  : "px-2.5 py-1 font-mono text-[0.68rem] font-semibold uppercase tracking-[0.04em] text-[#9CA3AF]"
-              }
+    <div
+      className="rd-3d-stage"
+      onPointerMove={handlePointerMove}
+      onPointerLeave={handlePointerLeave}
+    >
+      {/* Interactive 3D triage lane cards keyed via ACTION_META */}
+      <div
+        className="mb-4 grid grid-cols-2 gap-2.5 text-left lg:grid-cols-4"
+        role="group"
+        aria-label="Preview a triage lane"
+      >
+        {HERO_LANE_ORDER.map((laneKey) => {
+          const item = HERO_PREVIEW_ITEMS.find((r) => r.stamp === laneKey)!;
+          const meta = ACTION_META[laneKey];
+          const isActive = activeLane === laneKey;
+          return (
+            <button
+              key={laneKey}
+              type="button"
+              data-active={isActive}
+              aria-pressed={isActive}
+              onClick={() => setActiveLane(laneKey)}
+              onMouseEnter={() => setActiveLane(laneKey)}
+              className={`rd-3d-lane rounded-lg border p-3 text-left ${
+                isActive
+                  ? "border-primary bg-base-100 shadow-md"
+                  : "border-base-300 bg-base-100/95 hover:border-[#9CA3AF]"
+              }`}
             >
-              {t}
-            </span>
-          ))}
-        </div>
-        <span className="badge badge-outline font-mono">Demo workspace</span>
+              <div className="flex items-center justify-between gap-2">
+                <Stamp action={laneKey} />
+                <StarsSmall n={item.stars} />
+              </div>
+              <p className="mt-2 line-clamp-1 text-xs font-medium text-[#111827]">
+                {item.shortText}
+              </p>
+              <p className="mt-0.5 line-clamp-1 text-[11px] text-[#6B7280]">{meta.blurb}</p>
+            </button>
+          );
+        })}
       </div>
-      {/* body */}
-      <div className="grid lg:grid-cols-[210px_minmax(0,1fr)_225px]">
-        {/* inbox rail */}
-        <div className="hidden border-r border-base-300 lg:block">
-          <p className="rd-kicker px-4 pb-2 pt-4">Inbox · demo</p>
-          <div className="divide-y divide-base-300 border-t border-base-300">
-            {inboxRows.map((r, i) => (
-              <div
-                key={i}
+
+      <div
+        ref={stageRef}
+        className="rd-3d-tilt rd-window-xl rd-shadow-float overflow-hidden text-left"
+      >
+        {/* browser chrome */}
+        <div className="flex items-center gap-3 border-b border-base-300 bg-base-200 px-4 py-2.5">
+          <div className="flex gap-1.5" aria-hidden="true">
+            <span className="h-2.5 w-2.5 rounded-full bg-base-300" />
+            <span className="h-2.5 w-2.5 rounded-full bg-base-300" />
+            <span className="h-2.5 w-2.5 rounded-full bg-base-300" />
+          </div>
+          <div className="rounded-md border border-base-300 bg-base-100 px-4 py-1 font-mono text-[0.7rem] text-[#6B7280]">
+            reviewdesk.app/desk
+          </div>
+          <span className="w-10" />
+        </div>
+        {/* app bar */}
+        <div className="flex items-center justify-between gap-3 border-b border-base-300 px-4 py-2">
+          <div className="flex items-center gap-2">
+            <LogoMark size={18} />
+            <span className="text-sm font-semibold tracking-[-0.01em] text-[#111827]">
+              ReviewDesk
+            </span>
+          </div>
+          <div className="hidden items-center gap-1 sm:flex" aria-hidden="true">
+            {["Desk", "Autopilot", "Ledger", "Settings"].map((t, i) => (
+              <span
+                key={t}
                 className={
-                  r.selected
-                    ? "border-l-2 border-primary bg-base-200 px-3.5 py-3"
-                    : "border-l-2 border-transparent px-3.5 py-3"
+                  i === 0
+                    ? "rounded-md bg-base-200 px-2.5 py-1 font-mono text-[0.68rem] font-bold uppercase tracking-[0.04em] text-[#111827]"
+                    : "px-2.5 py-1 font-mono text-[0.68rem] font-semibold uppercase tracking-[0.04em] text-[#9CA3AF]"
                 }
               >
-                <div className="flex items-center justify-between gap-2">
-                  <StarsSmall n={r.stars} />
-                  <Stamp action={r.stamp} />
-                </div>
-                <p className="mt-1.5 line-clamp-2 text-xs leading-snug text-[#374151]">{r.text}</p>
-              </div>
+                {t}
+              </span>
             ))}
           </div>
+          <span className="badge badge-outline font-mono">Demo workspace</span>
         </div>
-        {/* center: selected review + draft */}
-        <div className="min-w-0 space-y-4 p-5">
-          <div className="rounded-box border border-base-300 bg-base-200 p-4">
-            <div className="flex items-center justify-between gap-3">
-              <StarsSmall n={2} />
-              <span className="rd-mono">Demo Reviewer · 2026-10-17</span>
+        {/* body */}
+        <div className="grid lg:grid-cols-[220px_minmax(0,1fr)_225px]">
+          {/* inbox rail */}
+          <div className="hidden border-r border-base-300 lg:block">
+            <p className="rd-kicker px-4 pb-2 pt-4">Inbox · demo</p>
+            <div className="divide-y divide-base-300 border-t border-base-300">
+              {HERO_PREVIEW_ITEMS.map((r) => {
+                const isSelected = r.stamp === activeItem.stamp;
+                return (
+                  <button
+                    key={r.id}
+                    type="button"
+                    onClick={() => setActiveLane(r.stamp)}
+                    aria-pressed={isSelected}
+                    className={`block w-full border-l-2 px-3.5 py-3 text-left transition-colors ${
+                      isSelected
+                        ? "border-primary bg-base-200"
+                        : "border-transparent hover:bg-base-200/60"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <StarsSmall n={r.stars} />
+                      <Stamp action={r.stamp} />
+                    </div>
+                    <p className="mt-1.5 line-clamp-2 text-xs leading-snug text-[#374151]">
+                      {r.shortText}
+                    </p>
+                  </button>
+                );
+              })}
             </div>
-            <p className="mt-2 text-sm leading-relaxed text-[#374151]">
-              Biryani was cold when it arrived. Very disappointed, the food is usually good.
-            </p>
           </div>
-          <div className="rd-banner rd-banner-check">
-            <Stamp action="reply_needs_owner" />
-            <div className="min-w-0 flex-1">
-              <p className="text-sm font-medium text-[#111827]">
-                Worth replying once the owner checks the facts.
-              </p>
-              <p className="mt-1 text-xs leading-relaxed text-[#374151]">
-                A real complaint, not spam. The draft acknowledges it and offers no compensation you
-                did not allow.
-              </p>
+          {/* center: selected review + draft */}
+          <div className="min-w-0 space-y-4 p-5">
+            <div className="rounded-box border border-base-300 bg-base-200 p-4">
+              <div className="flex items-center justify-between gap-3">
+                <StarsSmall n={activeItem.stars} />
+                <span className="rd-mono">
+                  {activeItem.author} · {activeItem.date}
+                </span>
+              </div>
+              <p className="mt-2 text-sm leading-relaxed text-[#374151]">{activeItem.fullText}</p>
+            </div>
+            <div className={activeMeta.banner}>
+              <Stamp action={activeItem.stamp} />
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-[#111827]">{activeMeta.blurb}</p>
+                <p className="mt-1 text-xs leading-relaxed text-[#374151]">{activeItem.reason}</p>
+              </div>
+            </div>
+            {activeItem.draft ? (
+              <div>
+                <div className="flex items-baseline justify-between gap-3">
+                  <span className="rd-kicker">Draft reply · English</span>
+                  <span className="rd-mono" style={{ color: "#15803D" }}>
+                    {activeItem.wordLabel}
+                  </span>
+                </div>
+                <p className="mt-2 whitespace-pre-wrap rounded-lg border border-base-300 bg-base-100 p-3.5 text-sm leading-relaxed text-[#111827]">
+                  {activeItem.draft}
+                </p>
+              </div>
+            ) : activeItem.checklist ? (
+              <div
+                className="rounded-lg border border-dashed p-3.5"
+                style={{ borderColor: "#854D0E", background: "#FBF3D9" }}
+              >
+                <div className="rd-kicker mb-1.5" style={{ color: "#854D0E" }}>
+                  Owner checklist · no public draft
+                </div>
+                <ul className="space-y-1 text-xs text-[#374151]">
+                  {activeItem.checklist.map((step, idx) => (
+                    <li key={step}>
+                      <span className="rd-mono mr-2" style={{ color: "#854D0E" }}>
+                        0{idx + 1}
+                      </span>
+                      {step}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : activeItem.reportNote ? (
+              <div className="rounded-lg border border-base-300 bg-base-200 p-3.5">
+                <div className="rd-kicker mb-1">For Google&apos;s report form</div>
+                <p className="text-xs leading-relaxed text-[#374151]">{activeItem.reportNote}</p>
+              </div>
+            ) : null}
+            <div className="flex flex-wrap items-center gap-2" aria-hidden="true">
+              {activeItem.draft ? (
+                <>
+                  <span className="btn btn-primary btn-sm pointer-events-none">Copy &amp; Record</span>
+                  <span className="btn btn-outline btn-sm pointer-events-none">Edit draft</span>
+                  <span className="btn btn-outline btn-sm pointer-events-none">Dismiss</span>
+                </>
+              ) : (
+                <span className="btn btn-outline btn-sm pointer-events-none">
+                  {activeItem.stamp === "hold" ? "Held for owner review" : "Copy report note"}
+                </span>
+              )}
             </div>
           </div>
-          <div>
-            <div className="flex items-baseline justify-between gap-3">
-              <span className="rd-kicker">Draft reply · English</span>
-              <span className="rd-mono" style={{ color: "#15803D" }}>
-                34 words · on target
-              </span>
+          {/* policy rail */}
+          <div className="hidden space-y-5 border-l border-base-300 bg-base-200 p-4 lg:block">
+            <div>
+              <p className="rd-kicker mb-2.5">Reply policy</p>
+              <dl className="space-y-2 text-xs">
+                <div className="flex justify-between gap-2">
+                  <dt className="text-[#6B7280]">Sign-off</dt>
+                  <dd className="font-medium text-[#111827]">Imran, Spice Corner</dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt className="text-[#6B7280]">Offers allowed</dt>
+                  <dd className="font-medium text-[#111827]">None</dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt className="text-[#6B7280]">Mixed sentiment</dt>
+                  <dd className="font-medium text-[#111827]">Waits for owner</dd>
+                </div>
+              </dl>
             </div>
-            <p className="mt-2 whitespace-pre-wrap rounded-lg border border-base-300 bg-base-100 p-3.5 text-sm leading-relaxed text-[#111827]">
-              We are sorry the biryani reached you cold. That is not how we want food to leave our
-              kitchen. Send us your order details and we will make it right on your next visit.
-              Imran, Spice Corner
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="btn btn-primary btn-sm pointer-events-none">Approve and record</span>
-            <span className="btn btn-outline btn-sm pointer-events-none">Edit draft</span>
-            <span className="btn btn-outline btn-sm pointer-events-none">Dismiss</span>
-          </div>
-        </div>
-        {/* policy rail */}
-        <div className="hidden space-y-5 border-l border-base-300 bg-base-200 p-4 lg:block">
-          <div>
-            <p className="rd-kicker mb-2.5">Reply policy</p>
-            <dl className="space-y-2 text-xs">
-              <div className="flex justify-between gap-2">
-                <dt className="text-[#6B7280]">Sign-off</dt>
-                <dd className="font-medium text-[#111827]">Imran, Spice Corner</dd>
+            <div className="border-t border-base-300 pt-4">
+              <p className="rd-kicker mb-2.5">Autopilot</p>
+              <div className="flex flex-wrap gap-1.5">
+                <span className="badge badge-outline font-mono">Off by default</span>
+                <span className="badge badge-outline font-mono">Daily cap · 10</span>
+                <span className="rd-veto">veto 29:41</span>
               </div>
-              <div className="flex justify-between gap-2">
-                <dt className="text-[#6B7280]">Offers allowed</dt>
-                <dd className="font-medium text-[#111827]">None</dd>
-              </div>
-              <div className="flex justify-between gap-2">
-                <dt className="text-[#6B7280]">Mixed sentiment</dt>
-                <dd className="font-medium text-[#111827]">Waits for owner</dd>
-              </div>
-            </dl>
-          </div>
-          <div className="border-t border-base-300 pt-4">
-            <p className="rd-kicker mb-2.5">Autopilot</p>
-            <div className="flex flex-wrap gap-1.5">
-              <span className="badge badge-outline font-mono">Off by default</span>
-              <span className="badge badge-outline font-mono">Daily cap · 10</span>
-              <span className="rd-veto">veto 29:41</span>
             </div>
           </div>
         </div>
@@ -299,7 +473,7 @@ function ProductMockup() {
 
 function StarsSmall({ n }: { n: number }) {
   return (
-    <span className="rd-stars text-[11px] tracking-[1px]" aria-hidden="true">
+    <span className="rd-stars text-[11px] tracking-[1px]" aria-label={`${n} out of 5 stars`}>
       {"★".repeat(n)}
       <span className="opacity-30">{"★".repeat(5 - n)}</span>
     </span>
@@ -585,7 +759,7 @@ export default function Landing({
           </div>
 
           <Reveal>
-            <div className="rd-halo mt-14 md:mt-16" aria-hidden="true">
+            <div className="rd-halo mt-14 md:mt-16">
               <ProductMockup />
             </div>
           </Reveal>

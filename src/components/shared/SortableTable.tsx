@@ -1,11 +1,10 @@
 "use client";
 
-import { useState, useMemo } from "react";
-import { ArrowUpDown, Check, CheckSquare, Square } from "lucide-react";
-import { Stamp, Stars, PriorityBadge } from "@/components/shared/bits";
+import { useMemo, useState } from "react";
+import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
+import { Stamp, PriorityBadge } from "@/components/shared/bits";
+import { sortReviews, type SortKey, type SortState } from "@/lib/sort";
 import type { ReviewData } from "@/types/reviewdesk";
-
-type SortDirection = "asc" | "desc" | null;
 
 interface SortableTableProps {
   reviews: ReviewData[];
@@ -20,6 +19,16 @@ interface SortableTableProps {
   onBulkCopy: (items: { id: string; draft: string }[]) => void;
 }
 
+const SORTABLE_COLUMNS: { key: SortKey; label: string; widthClass?: string }[] = [
+  { key: "stars", label: "★" },
+  { key: "text", label: "Review text" },
+  { key: "author", label: "Author" },
+  { key: "date", label: "Date" },
+  { key: "source", label: "Source" },
+  { key: "priority", label: "Priority", widthClass: "w-24" },
+  { key: "action", label: "Decision", widthClass: "w-28" },
+];
+
 export default function SortableTable({
   reviews,
   onSelect,
@@ -32,31 +41,12 @@ export default function SortableTable({
   onBulkDismiss,
   onBulkCopy,
 }: SortableTableProps) {
-  const [sort, setSort] = useState<{ key: keyof ReviewData; dir: SortDirection } | null>(null);
+  const [sort, setSort] = useState<SortState>(null);
   const [selectedRows, setSelectedRows] = useState<Set<string>>(new Set());
 
-  const sorted = useMemo(() => {
-    if (!sort) return reviews;
-    const { key, dir } = sort;
-    return [...reviews].sort((a, b) => {
-      const av = a[key];
-      const bv = b[key];
-      if (av === null || av === undefined) return dir === "asc" ? 1 : -1;
-      if (bv === null || bv === undefined) return dir === "asc" ? -1 : 1;
-      const cmp = String(av).localeCompare(String(bv));
-      return dir === "asc" ? cmp : -cmp;
-    });
-  }, [reviews, sort]);
+  const sorted = useMemo(() => sortReviews(reviews, sort), [reviews, sort]);
 
-  const headerCells: { key: keyof ReviewData; label: string; sortable: boolean }[] = [
-    { key: "stars", label: "★", sortable: true },
-    { key: "text", label: "Review text", sortable: true },
-    { key: "author", label: "Author", sortable: true },
-    { key: "date", label: "Date", sortable: true },
-    { key: "source", label: "Source", sortable: true },
-  ];
-
-  const toggleSort = (key: keyof ReviewData) => {
+  const toggleSort = (key: SortKey) => {
     setSort((prev) => {
       if (!prev || prev.key !== key) return { key, dir: "asc" };
       if (prev.dir === "asc") return { key, dir: "desc" };
@@ -73,21 +63,30 @@ export default function SortableTable({
     });
   };
 
+  const allAnalyzable = useMemo(
+    () => sorted.filter((r) => !r.hasReply && r.triage).map((r) => r.id),
+    [sorted],
+  );
+
+  const allSelected =
+    allAnalyzable.length > 0 && allAnalyzable.every((id) => selectedRows.has(id));
+
   const toggleAll = () => {
-    const allAnalyzable = sorted.filter((r) => !r.hasReply && r.triage).map((r) => r.id);
-    if (
-      allAnalyzable.length === selectedRows.size &&
-      [...selectedRows].every((id) => allAnalyzable.includes(id))
-    ) {
+    if (allSelected) {
       setSelectedRows(new Set());
     } else {
       setSelectedRows(new Set(allAnalyzable));
     }
   };
 
-  const bulkItems = [...selectedRows]
-    .map((id) => sorted.find((r) => r.id === id))
-    .filter((r): r is ReviewData => !!r && !r.hasReply && r.triage != null);
+  const bulkItems = useMemo(
+    () =>
+      sorted.filter(
+        (r): r is ReviewData =>
+          selectedRows.has(r.id) && !r.hasReply && r.triage != null,
+      ),
+    [sorted, selectedRows],
+  );
 
   if (sorted.length === 0) {
     return (
@@ -101,12 +100,13 @@ export default function SortableTable({
   return (
     <div className="card card-border bg-base-100 p-5">
       {bulkItems.length > 0 && (
-        <div className="mb-4 flex items-center justify-between gap-3 p-3 rounded-lg border border-base-300 bg-[#F6F7F9]">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-base-300 bg-[#F6F7F9] p-3">
           <span className="font-mono text-xs font-semibold text-[#111827]">
             {bulkItems.length} selected
           </span>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <button
+              type="button"
               className="btn btn-primary btn-xs rd-mono"
               onClick={() =>
                 onBulkRecord(
@@ -118,12 +118,14 @@ export default function SortableTable({
               Record all {bulkItems.length}
             </button>
             <button
+              type="button"
               className="btn btn-outline btn-xs rd-mono"
               onClick={() => onBulkDismiss(bulkItems.map((r) => r.triage!.id))}
             >
               Dismiss all
             </button>
             <button
+              type="button"
               className="btn btn-ghost btn-xs rd-mono"
               onClick={() =>
                 onBulkCopy(bulkItems.map((r) => ({ id: r.id, draft: r.triage!.draftReply ?? "" })))
@@ -135,172 +137,172 @@ export default function SortableTable({
         </div>
       )}
 
-      <table className="rd-table rd-scroll">
-        <thead className="sticky top-0 z-10">
-          <tr>
-            <th className="w-10 text-center">
-              <input
-                type="checkbox"
-                checked={bulkItems.length > 0 && bulkItems.length === selectedRows.size}
-                onChange={toggleAll}
-                className="checkbox checkbox-sm"
-                aria-label="Select all"
-              />
-            </th>
-            {headerCells.map((c) => (
-              <th
-                key={c.key}
-                className={`text-left ${c.sortable ? "sortable hover:text-[#111827]" : ""}`}
-                onClick={c.sortable ? () => toggleSort(c.key) : undefined}
-              >
-                {c.label}
-                {c.sortable && sort?.key === c.key ? (
-                  <span
-                    className={`sort-indicator ${sort.dir === "asc" ? "sort-asc" : "sort-desc"}`}
-                  />
-                ) : (
-                  c.sortable && sort === null && <span className="sort-indicator" />
-                )}
-                {c.sortable && (
-                  <ArrowUpDown className="ml-1 h-3 w-3 text-[#9CA3AF]" aria-hidden="true" />
-                )}
+      <div className="rd-scroll overflow-x-auto">
+        <table className="rd-table">
+          <thead className="sticky top-0 z-10">
+            <tr>
+              <th className="w-10 text-center">
+                <input
+                  type="checkbox"
+                  checked={allSelected}
+                  onChange={toggleAll}
+                  className="checkbox checkbox-sm"
+                  aria-label="Select all triaged pending reviews"
+                />
               </th>
-            ))}
-            <th className="text-left w-20">Priority</th>
-            <th className="text-left w-24">Decision</th>
-            <th className="text-left w-20">Lane</th>
-            <th className="text-left w-48">Actions</th>
-          </tr>
-        </thead>
-        <tbody>
-          {sorted.map((r) => {
-            const isSel = r.id === selectedId;
-            const rowSel = selectedRows.has(r.id);
-            const lane = r.triage?.lane;
-            const status = r.triage?.status;
-            const triage = r.triage;
-            return (
-              <tr
-                key={r.id}
-                onClick={() => {
-                  if (!rowSel) onSelect(r.id);
-                }}
-                onDoubleClick={() => toggleRow(r.id)}
-                className={`group cursor-pointer ${isSel ? "selected" : ""} ${rowSel ? "bg-[#F6F7F9]" : ""}`}
-                aria-current={isSel}
-              >
-                <td className="w-10 text-center">
-                  {!r.hasReply && triage ? (
-                    <input
-                      type="checkbox"
-                      checked={rowSel}
-                      onChange={(e) => {
-                        e.stopPropagation();
-                        toggleRow(r.id);
-                      }}
-                      className="checkbox checkbox-sm"
-                      aria-label={`Select review ${r.id}`}
-                    />
-                  ) : null}
-                </td>
-                <td className="font-mono text-xs font-semibold text-[#111827]">
-                  {r.stars == null ? "—" : r.stars}
-                </td>
-                <td className="line-clamp-2 text-sm leading-snug text-[#374151]">
-                  {r.text || "(star rating only)"}
-                </td>
-                <td className="font-mono text-xs text-[#374151]">{r.author || "Reviewer"}</td>
-                <td className="font-mono text-xs text-[#374151]">{r.date || "—"}</td>
-                <td className="font-mono text-xs text-[#6B7280]">
-                  {r.source === "demo" ? "demo" : r.source}
-                </td>
-                <td>
-                  <PriorityBadge priority={triage?.priority} />
-                </td>
-                <td>
-                  {r.hasReply ? (
-                    <span className="badge badge-soft badge-success font-mono text-[10px]">
-                      {r.replyMode === "sent" ? "sent" : "recorded"}
-                    </span>
-                  ) : triage ? (
-                    <Stamp action={triage.action} />
-                  ) : (
-                    <span className="badge badge-outline font-mono text-[10px]">not analyzed</span>
-                  )}
-                </td>
-                <td>
-                  {lane === "auto" && status === "pending" ? (
-                    <span className="font-mono text-xs text-[#854D0E]">auto·pending</span>
-                  ) : lane === "queue" ? (
-                    <span className="font-mono text-xs text-[#6B7280]">queue</span>
-                  ) : lane === "done" ? (
-                    <span className="font-mono text-xs text-[#15803D]">done</span>
-                  ) : (
-                    <span className="font-mono text-xs text-[#9CA3AF]">—</span>
-                  )}
-                </td>
-                <td>
-                  <div className="rd-action-row">
+              {SORTABLE_COLUMNS.map((c) => {
+                const isActive = sort?.key === c.key;
+                const ariaSort = isActive
+                  ? sort.dir === "asc"
+                    ? "ascending"
+                    : "descending"
+                  : "none";
+                return (
+                  <th
+                    key={c.key}
+                    aria-sort={ariaSort}
+                    className={`sortable text-left ${c.widthClass ?? ""}`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => toggleSort(c.key)}
+                      className="inline-flex items-center gap-1 text-left font-inherit uppercase tracking-inherit text-inherit hover:text-[#111827]"
+                    >
+                      <span>{c.label}</span>
+                      {isActive ? (
+                        sort.dir === "asc" ? (
+                          <ArrowUp className="h-3.5 w-3.5 text-[#1D4ED8]" aria-hidden="true" />
+                        ) : (
+                          <ArrowDown className="h-3.5 w-3.5 text-[#1D4ED8]" aria-hidden="true" />
+                        )
+                      ) : (
+                        <ArrowUpDown className="h-3.5 w-3.5 text-[#6B7280]" aria-hidden="true" />
+                      )}
+                    </button>
+                  </th>
+                );
+              })}
+              <th className="w-24 text-left">Lane</th>
+              <th className="w-48 text-left">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {sorted.map((r) => {
+              const isSel = r.id === selectedId;
+              const rowSel = selectedRows.has(r.id);
+              const lane = r.triage?.lane;
+              const status = r.triage?.status;
+              const triage = r.triage;
+              return (
+                <tr
+                  key={r.id}
+                  onClick={() => onSelect(r.id)}
+                  onDoubleClick={() => {
+                    if (!r.hasReply && triage) toggleRow(r.id);
+                  }}
+                  className={`group cursor-pointer ${isSel ? "selected" : ""} ${rowSel ? "bg-[#F6F7F9]" : ""}`}
+                  aria-current={isSel ? "true" : undefined}
+                >
+                  <td className="w-10 text-center" onClick={(e) => e.stopPropagation()}>
                     {!r.hasReply && triage ? (
-                      <>
-                        <button
-                          className="btn btn-primary btn-xs rd-mono"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onRecord(triage!.id, triage!.draftReply ?? "");
-                          }}
-                          disabled={lane === "auto" && status === "pending"}
-                        >
-                          Approve
-                        </button>
-                        <button
-                          className="btn btn-outline btn-xs rd-mono"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onDismiss(triage!.id);
-                          }}
-                        >
-                          Dismiss
-                        </button>
-                        <button
-                          className="btn btn-ghost btn-xs rd-mono"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onCopy(triage!.draftReply ?? "");
-                          }}
-                          disabled={!triage!.draftReply}
-                        >
-                          Copy
-                        </button>
-                      </>
-                    ) : !r.hasReply && !r.triage ? (
-                      <button
-                        className="btn btn-outline btn-xs rd-mono"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onAnalyze(r.id);
-                        }}
-                      >
-                        Analyze
-                      </button>
+                      <input
+                        type="checkbox"
+                        checked={rowSel}
+                        onChange={() => toggleRow(r.id)}
+                        className="checkbox checkbox-sm"
+                        aria-label={`Select review by ${r.author || "Reviewer"}`}
+                      />
+                    ) : null}
+                  </td>
+                  <td className="font-mono text-xs font-semibold text-[#111827]">
+                    {r.stars == null ? "—" : r.stars}
+                  </td>
+                  <td className="text-sm leading-snug text-[#374151]">
+                    <div className="line-clamp-2 max-w-md">{r.text || "(star rating only)"}</div>
+                  </td>
+                  <td className="font-mono text-xs text-[#374151]">{r.author || "Reviewer"}</td>
+                  <td className="font-mono text-xs whitespace-nowrap text-[#374151]">
+                    {r.date || "—"}
+                  </td>
+                  <td className="font-mono text-xs text-[#6B7280]">{r.source}</td>
+                  <td>
+                    <PriorityBadge priority={triage?.priority} />
+                  </td>
+                  <td>
+                    {r.hasReply ? (
+                      <span className="badge badge-soft badge-success font-mono text-[10px]">
+                        {r.replyMode === "sent" ? "sent" : "recorded"}
+                      </span>
+                    ) : triage ? (
+                      <Stamp action={triage.action} />
                     ) : (
-                      <button
-                        className="btn btn-ghost btn-xs rd-mono"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onCopy(r.replyText ?? "");
-                        }}
-                      >
-                        Copy reply
-                      </button>
+                      <span className="badge badge-outline font-mono text-[10px]">not analyzed</span>
                     )}
-                  </div>
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+                  </td>
+                  <td>
+                    {lane === "auto" && status === "pending" ? (
+                      <span className="font-mono text-xs text-[#854D0E]">auto·pending</span>
+                    ) : lane === "queue" ? (
+                      <span className="font-mono text-xs text-[#6B7280]">queue</span>
+                    ) : lane === "done" ? (
+                      <span className="font-mono text-xs text-[#15803D]">done</span>
+                    ) : (
+                      <span className="font-mono text-xs text-[#6B7280]">—</span>
+                    )}
+                  </td>
+                  <td onClick={(e) => e.stopPropagation()}>
+                    <div className="rd-action-row">
+                      {!r.hasReply && triage ? (
+                        <>
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-xs rd-mono"
+                            onClick={() => onRecord(triage.id, triage.draftReply ?? "")}
+                            disabled={lane === "auto" && status === "pending"}
+                          >
+                            Approve
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-outline btn-xs rd-mono"
+                            onClick={() => onDismiss(triage.id)}
+                          >
+                            Dismiss
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-xs rd-mono"
+                            onClick={() => onCopy(triage.draftReply ?? "")}
+                            disabled={!triage.draftReply}
+                          >
+                            Copy
+                          </button>
+                        </>
+                      ) : !r.hasReply && !triage ? (
+                        <button
+                          type="button"
+                          className="btn btn-outline btn-xs rd-mono"
+                          onClick={() => onAnalyze(r.id)}
+                        >
+                          Analyze
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-xs rd-mono"
+                          onClick={() => onCopy(r.replyText ?? "")}
+                        >
+                          Copy reply
+                        </button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

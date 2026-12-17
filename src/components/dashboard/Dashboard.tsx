@@ -1,43 +1,55 @@
 "use client";
 
 /**
- * Dashboard.tsx, the owner's desk after onboarding: top ledger bar, stats,
- and tabs (Desk / Autopilot / Ledger / Settings), built on daisyUI
- components (tabs-box, alert, badge, btn). The Desk tab is the
- single-review triage surface.
+ * Dashboard.tsx, the owner's desk after onboarding: slim KPI bar,
+ * workspace tabs (Desk / Autopilot / Ledger / Settings), and Queue | Full table
+ * view toggle composing InboxRail, ReviewDetail, and SortableTable.
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  LogoMark,
-  Stars,
-  TriageBanner,
-  CheckFactsCard,
-  Distribution,
-  Breakdown,
-  LedgerStat,
-  ReplyComposer,
-  CopyReviewAndReply,
-  ReplyTemplates,
-} from "@/components/shared/bits";
+import { LayoutList, Table2 } from "lucide-react";
+import { TONES, type Tone } from "@/lib/engine/prompts";
+import { buildReviewsCsv, buildTriageCsv } from "@/lib/csv";
+import { LogoMark } from "@/components/shared/bits";
 import SortableTable from "@/components/shared/SortableTable";
-import { ACTION_META, type ReviewData, type WorkspaceData } from "@/types/reviewdesk";
 import AutopilotTab from "@/components/dashboard/AutopilotTab";
+import DeskStatsBar from "@/components/dashboard/DeskStatsBar";
+import InboxRail, { type InboxFilter } from "@/components/dashboard/InboxRail";
 import LedgerTab from "@/components/dashboard/LedgerTab";
+import ReviewDetail from "@/components/dashboard/ReviewDetail";
 import SettingsTab from "@/components/dashboard/SettingsTab";
+import type { ReviewData, WorkspaceData } from "@/types/reviewdesk";
 
 type Tab = "desk" | "autopilot" | "ledger" | "settings";
+type DeskView = "queue" | "table";
 
 /** Review sources the desk can hold. Google is the live connection; the rest
  *  are import channels, so each one is a normal API-backed source, not a
  *  scraper. */
-const SOURCES = ["demo", "google", "yelp", "facebook", "tripadvisor", "imported"];
+const SOURCES = ["demo", "google", "yelp", "facebook", "tripadvisor", "imported"] as const;
 
 interface DashboardProps {
   initial: WorkspaceData;
   initialGoogleStatus?: string;
   initialGoogleMessage?: string;
   onSignOut: () => void;
+}
+
+function normalizeTone(raw?: string | null): Tone {
+  if (raw && (TONES as readonly string[]).includes(raw)) return raw as Tone;
+  return "warm";
+}
+
+function triggerCsvDownload(csvContent: string, filename: string) {
+  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
 }
 
 export default function Dashboard({
@@ -48,19 +60,17 @@ export default function Dashboard({
 }: DashboardProps) {
   const [ws, setWs] = useState<WorkspaceData>(initial);
   const [tab, setTab] = useState<Tab>("desk");
+  const [deskView, setDeskView] = useState<DeskView>("queue");
   const [selectedId, setSelectedId] = useState<string | null>(
     initial.reviews.find((r) => !r.hasReply)?.id ?? initial.reviews[0]?.id ?? null,
   );
   const [busyReview, setBusyReview] = useState<string | null>(null);
   const [batchBusy, setBatchBusy] = useState(false);
   const [note, setNote] = useState("");
-  const [showImport, setShowImport] = useState(false);
-  const [csv, setCsv] = useState("");
-  const [importSource, setImportSource] = useState("imported");
   const [draftEdit, setDraftEdit] = useState("");
-  const [filter, setFilter] = useState<"all" | "pending" | "replied">("all");
+  const [filter, setFilter] = useState<InboxFilter>("all");
   const [sourceFilter, setSourceFilter] = useState<string>("all");
-  const [tone, setTone] = useState<"warm" | "formal" | "apologetic">("warm");
+  const [tone, setTone] = useState<Tone>(() => normalizeTone(initial.business?.replyTone));
   const [draftHistory, setDraftHistory] = useState<Record<string, string[]>>({});
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -74,177 +84,191 @@ export default function Dashboard({
     [ws.reviews, selectedId],
   );
 
-  // Reset draft editor when the selection changes.
+  // Sync draft editor when the selected review or its AI draft changes.
   useEffect(() => {
     setDraftEdit(selected?.triage?.draftReply ?? "");
   }, [selected?.id, selected?.triage?.draftReply]);
 
-  // Track draft versions when the user edits.
-  useEffect(() => {
-    if (selected && draftEdit && draftEdit !== selected.triage?.draftReply) {
-      addToDraftHistory(selected.id, draftEdit);
-    }
-  }, [draftEdit, selected]);
+  const snapshotDraft = useCallback((reviewId: string, version: string) => {
+    const trimmed = version.trim();
+    if (!trimmed) return;
+    setDraftHistory((prev) => {
+      const cur = prev[reviewId] ?? [];
+      if (cur[cur.length - 1] === version) return prev;
+      return { ...prev, [reviewId]: [...cur, version].slice(-5) };
+    });
+  }, []);
 
-  // Keyboard shortcuts: A=analyze, R=record, C=copy draft, D=dismiss, V=revert draft
+  const revertDraft = useCallback((version: string) => {
+    setDraftEdit(version);
+    setNote("Reverted to earlier draft version.");
+  }, []);
+
+  const copyText = useCallback((text: string, message = "Copied to clipboard.") => {
+    if (text) {
+      void navigator.clipboard?.writeText(text).catch(() => {});
+    }
+    setNote(message);
+  }, []);
+
+  const analyze = useCallback(
+    async (ids: string[]) => {
+      if (!ids.length) return;
+      setBatchBusy(true);
+      setNote("");
+      try {
+        const res = await fetch("/api/analyze", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ reviewIds: ids }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          setNote(data.error ?? "Analysis failed.");
+          return;
+        }
+        setNote(
+          data.failed
+            ? `Analyzed ${data.analyzed}; ${data.failed} could not be processed.`
+            : `Analyzed ${data.analyzed} review${data.analyzed === 1 ? "" : "s"}.`,
+        );
+        await refresh();
+      } finally {
+        setBatchBusy(false);
+      }
+    },
+    [refresh],
+  );
+
+  const analyzeOne = useCallback(
+    async (review: ReviewData) => {
+      setBusyReview(review.id);
+      try {
+        await analyze([review.id]);
+      } finally {
+        setBusyReview(null);
+      }
+    },
+    [analyze],
+  );
+
+  const act = useCallback(
+    async (body: Record<string, unknown>, fallbackOkNote: string) => {
+      setNote("");
+      const res = await fetch("/api/reviews/actions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json();
+      setNote(
+        res.ok
+          ? (data.message ?? fallbackOkNote)
+          : (data.message ?? data.error ?? "Action failed."),
+      );
+      await refresh();
+    },
+    [refresh],
+  );
+
+  // Keyboard shortcuts on Desk tab: A=analyze, R=record, C=copy draft, D=dismiss, V=revert
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
+      if (tab !== "desk") return;
       if (
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLTextAreaElement ||
         e.target instanceof HTMLSelectElement
-      )
+      ) {
         return;
-      if (!selected || !selected.triage) return;
+      }
+      if (!selected) return;
       const key = e.key.toLowerCase();
       if (key === "a") {
         e.preventDefault();
-        analyzeOne(selected);
-      } else if (key === "r") {
+        void analyzeOne(selected);
+      } else if (key === "r" && selected.triage && !selected.hasReply) {
         e.preventDefault();
-        act(
+        void act(
           { type: "record", triageId: selected.triage.id, draft: draftEdit },
           "Recorded in your workspace.",
         );
-      } else if (key === "c") {
+      } else if (key === "c" && selected.triage) {
         e.preventDefault();
-        navigator.clipboard?.writeText(draftEdit || selected.triage.draftReply || "");
-        setNote("Draft copied.");
-      } else if (key === "d") {
+        copyText(draftEdit || selected.triage.draftReply || "", "Draft copied to clipboard.");
+      } else if (key === "d" && selected.triage && !selected.hasReply) {
         e.preventDefault();
-        act({ type: "dismiss", triageId: selected.triage.id }, "Draft dismissed.");
-      } else if (key === "v") {
+        void act({ type: "dismiss", triageId: selected.triage.id }, "Draft dismissed.");
+      } else if (key === "v" && selected.triage && !selected.hasReply) {
         e.preventDefault();
         const hist = draftHistory[selected.id] ?? [];
-        if (hist.length) revertDraft(selected.id, hist[hist.length - 1]);
+        if (hist.length) revertDraft(hist[hist.length - 1]);
       }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selected, draftEdit, draftHistory]);
+  }, [tab, selected, draftEdit, draftHistory, analyzeOne, act, copyText, revertDraft]);
 
-  const visible = ws.reviews
-    .filter((r) => {
-      if (filter === "pending") return !r.hasReply;
-      if (filter === "replied") return r.hasReply;
-      return true;
-    })
-    .filter((r) => {
-      if (sourceFilter !== "all" && r.source !== sourceFilter) return false;
-      if (!searchQuery) return true;
-      const q = searchQuery.toLowerCase();
-      return (
-        (r.text ?? "").toLowerCase().includes(q) ||
-        (r.author ?? "").toLowerCase().includes(q) ||
-        (r.stars ?? 0).toString().includes(q)
-      );
-    });
+  const visible = useMemo(
+    () =>
+      ws.reviews
+        .filter((r) => {
+          if (filter === "pending") return !r.hasReply;
+          if (filter === "replied") return r.hasReply;
+          return true;
+        })
+        .filter((r) => {
+          if (sourceFilter !== "all" && r.source !== sourceFilter) return false;
+          if (!searchQuery) return true;
+          const q = searchQuery.toLowerCase();
+          return (
+            (r.text ?? "").toLowerCase().includes(q) ||
+            (r.author ?? "").toLowerCase().includes(q) ||
+            (r.stars ?? 0).toString().includes(q)
+          );
+        }),
+    [ws.reviews, filter, sourceFilter, searchQuery],
+  );
 
-  const pendingIds = ws.reviews.filter((r) => !r.hasReply && !r.triage).map((r) => r.id);
+  const pendingIds = useMemo(
+    () => ws.reviews.filter((r) => !r.hasReply && !r.triage).map((r) => r.id),
+    [ws.reviews],
+  );
 
-  async function analyze(ids: string[]) {
-    if (!ids.length) return;
-    setBatchBusy(true);
-    setNote("");
-    try {
-      const res = await fetch("/api/analyze", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ reviewIds: ids }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setNote(data.error ?? "Analysis failed.");
-        return;
-      }
-      setNote(
-        data.failed
-          ? `Analyzed ${data.analyzed}; ${data.failed} could not be processed.`
-          : `Analyzed ${data.analyzed} review${data.analyzed === 1 ? "" : "s"}.`,
-      );
-      await refresh();
-    } finally {
-      setBatchBusy(false);
-    }
-  }
-
-  async function analyzeOne(review: ReviewData) {
-    setBusyReview(review.id);
-    await analyze([review.id]);
-    setBusyReview(null);
-  }
-
-  async function act(body: Record<string, unknown>, okNote: string) {
-    setNote("");
-    const res = await fetch("/api/reviews/actions", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    const data = await res.json();
-    setNote(res.ok ? okNote : (data.message ?? data.error ?? "Action failed."));
-    await refresh();
-  }
-
-  async function importCsv() {
+  async function importCsv(csvContent: string, source: string): Promise<boolean> {
     setNote("");
     const res = await fetch("/api/reviews", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ csv, source: importSource }),
+      body: JSON.stringify({ csv: csvContent, source }),
     });
     const data = await res.json();
     setNote(
       res.ok
-        ? `Imported ${data.imported} review${data.imported === 1 ? "" : "s"} from ${importSource}.`
-        : data.error,
+        ? `Imported ${data.imported} review${data.imported === 1 ? "" : "s"} from ${source}.`
+        : (data.error ?? "Import failed."),
     );
     if (res.ok) {
-      setCsv("");
-      setShowImport(false);
       await refresh();
+      return true;
     }
+    return false;
   }
 
-  async function exportCsv() {
+  function exportCsv() {
     setNote("");
-    const rows = ws.reviews.map(
-      (r) =>
-        `${r.stars ?? ""},"${(r.text ?? "").replace(/"/g, '""')}","${r.author ?? ""}","${r.date ?? ""}"`,
-    );
-    const csvContent = `stars,text,author,date\n${rows.join("\n")}`;
-    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `reviewdesk-reviews-${new Date().toISOString().slice(0, 10)}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    const csvContent = buildReviewsCsv(ws.reviews);
+    triggerCsvDownload(csvContent, `reviewdesk-reviews-${new Date().toISOString().slice(0, 10)}.csv`);
     setNote(`Exported ${ws.reviews.length} review${ws.reviews.length === 1 ? "" : "s"} to CSV.`);
   }
 
-  async function exportTriageCsv() {
+  function exportTriageCsv() {
     setNote("");
-    const rows = ws.reviews
-      .filter((r) => r.triage)
-      .map((r) => {
-        const t = r.triage!;
-        return `${r.id},"${(r.text ?? "").replace(/"/g, '""')}",${t.action},${t.sentiment},"${(t.flags ?? []).join(";")}","${(t.reason ?? "").replace(/"/g, '""')}",${t.reviewLanguage},${t.languageUsed}`;
-      });
-    const csvContent = `review_id,text,action,sentiment,flags,reason,review_language,language_used\n${rows.join("\n")}`;
-    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `reviewdesk-triage-${new Date().toISOString().slice(0, 10)}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    const triagedCount = ws.reviews.filter((r) => r.triage != null).length;
+    const csvContent = buildTriageCsv(ws.reviews);
+    triggerCsvDownload(csvContent, `reviewdesk-triage-${new Date().toISOString().slice(0, 10)}.csv`);
     setNote(
-      `Exported triage results for ${rows.length} review${rows.length === 1 ? "" : "s"} to CSV.`,
+      `Exported triage results for ${triagedCount} review${triagedCount === 1 ? "" : "s"} to CSV.`,
     );
   }
 
@@ -282,14 +306,14 @@ export default function Dashboard({
     await refresh();
   }
 
-  async function bulkCopyDrafts(items: { id: string; draft: string }[]) {
+  function bulkCopyDrafts(items: { id: string; draft: string }[]) {
     const text = items.map(({ id, draft }) => `Review ${id}:\n${draft}\n`).join("\n---\n");
-    await navigator.clipboard?.writeText(text);
-    setNote(`Copied ${items.length} draft${items.length === 1 ? "" : "s"} to clipboard.`);
+    copyText(text, `Copied ${items.length} draft${items.length === 1 ? "" : "s"} to clipboard.`);
   }
 
-  async function reanalyzeWithTone(review: ReviewData, newTone: string) {
+  async function reanalyzeWithTone(review: ReviewData, newTone: Tone) {
     setNote("");
+    setTone(newTone);
     setBusyReview(review.id);
     try {
       const res = await fetch("/api/analyze", {
@@ -302,29 +326,14 @@ export default function Dashboard({
         setNote(data.error ?? "Re-analysis failed.");
         return;
       }
-      setDraftHistory((prev) => {
-        const cur = prev[review.id] ?? [];
-        return { ...prev, [review.id]: [...cur.slice(-4), draftEdit] };
-      });
-      setDraftEdit(selected?.triage?.draftReply ?? "");
+      if (draftEdit.trim()) {
+        snapshotDraft(review.id, draftEdit);
+      }
+      await refresh();
       setNote(`Re-analyzed with "${newTone}" tone.`);
     } finally {
       setBusyReview(null);
-      await refresh();
     }
-  }
-
-  function addToDraftHistory(reviewId: string, draft: string) {
-    setDraftHistory((prev) => {
-      const cur = prev[reviewId] ?? [];
-      const next = [...cur, draft].slice(-5);
-      return { ...prev, [reviewId]: next };
-    });
-  }
-
-  function revertDraft(reviewId: string, version: string) {
-    setDraftEdit(version);
-    setNote("Reverted to earlier draft version.");
   }
 
   async function fetchGoogle() {
@@ -335,6 +344,13 @@ export default function Dashboard({
       res.ok ? (data.message ?? `Imported ${data.imported} review(s) from Google.`) : data.error,
     );
     if (res.ok) await refresh();
+  }
+
+  async function resendVerification() {
+    setNote("");
+    const res = await fetch("/api/auth/resend-verification", { method: "POST" });
+    const data = await res.json();
+    setNote(res.ok ? `${data.message}${data.devLink ? ` Link: ${data.devLink}` : ""}` : data.error);
   }
 
   const cred = ws.credential;
@@ -348,21 +364,11 @@ export default function Dashboard({
           ? `Google connection failed: ${initialGoogleMessage ?? "unknown error"}`
           : null;
 
-  async function resendVerification() {
-    setNote("");
-    const res = await fetch("/api/auth/resend-verification", { method: "POST" });
-    const data = await res.json();
-    setNote(res.ok ? `${data.message}${data.devLink ? ` Link: ${data.devLink}` : ""}` : data.error);
-  }
-
   return (
-    <div className="relative min-h-screen overflow-x-clip">
-      <div className="rd-aurora h-[460px] opacity-70" aria-hidden="true">
-        <i />
-      </div>
+    <div className="min-h-screen bg-base-200/40">
       {/* Top bar */}
-      <header className="sticky top-0 z-40 border-b border-base-300 bg-base-100/85 backdrop-blur-md">
-        <div className="mx-auto flex h-16 max-w-[1200px] items-center justify-between gap-4 px-6">
+      <header className="sticky top-0 z-40 border-b border-base-300 bg-base-100">
+        <div className="mx-auto flex h-16 max-w-[1280px] items-center justify-between gap-4 px-6">
           <div className="flex items-center gap-2.5">
             <LogoMark size={26} />
             <div>
@@ -378,6 +384,7 @@ export default function Dashboard({
               {cred?.status === "connected" ? "Google connected" : "Demo inbox"}
             </span>
             <button
+              type="button"
               onClick={async () => {
                 await fetch("/api/auth/logout", { method: "POST" });
                 onSignOut();
@@ -390,99 +397,85 @@ export default function Dashboard({
         </div>
       </header>
 
-      <main className="relative mx-auto max-w-[1200px] px-6 py-8">
-        {/* Stats ledger */}
-        <section className="mb-8 grid gap-6 md:grid-cols-[1fr_320px]">
-          <div className="card card-border bg-base-100 p-6">
-            <div className="mb-3 flex items-center justify-between">
-              <span className="rd-kicker">Desk at a glance</span>
-              <span className="rd-mono">
-                {ws.stats.pending} pending · {ws.stats.recordedToday} recorded today
-              </span>
-            </div>
-            <div className="grid gap-x-8 sm:grid-cols-3">
-              <LedgerStat label="In inbox" value={ws.stats.total} />
-              <LedgerStat label="Replied" value={ws.stats.replied} accent />
-              <LedgerStat
-                label="Reply rate"
-                value={`${ws.stats.total ? Math.round((ws.stats.replied / ws.stats.total) * 100) : 0}%`}
-                accent
-              />
-            </div>
-            {ws.analytics && (
-              <div className="mt-6 border-t border-base-300 pt-4">
-                <div className="rd-kicker mb-3">Breakdown</div>
-                <div className="grid gap-6 sm:grid-cols-3">
-                  <Breakdown
-                    title="Actions"
-                    counts={ws.analytics.actionCounts}
-                    order={["reply", "reply_needs_owner", "hold", "report"]}
-                    labels={{
-                      reply: "Reply",
-                      reply_needs_owner: "Check facts",
-                      hold: "Hold",
-                      report: "Report",
-                    }}
-                  />
-                  <Breakdown
-                    title="Priority"
-                    counts={ws.analytics.priorityCounts}
-                    order={["urgent", "normal", "low"]}
-                    labels={{ urgent: "Urgent", normal: "Normal", low: "Low" }}
-                  />
-                  <Breakdown
-                    title="Sources"
-                    counts={ws.analytics.sourceCounts}
-                    order={Object.keys(ws.analytics.sourceCounts)}
-                    labels={Object.fromEntries(
-                      Object.keys(ws.analytics.sourceCounts).map((k) => [k, k]),
-                    )}
-                  />
-                </div>
-              </div>
-            )}
-          </div>
-          <div className="card card-border bg-base-100 p-6">
-            <span className="rd-kicker mb-3 block">Rating distribution</span>
-            <Distribution reviews={ws.reviews} />
-          </div>
-        </section>
+      <main className="mx-auto max-w-[1280px] px-6 py-5">
+        <DeskStatsBar stats={ws.stats} analytics={ws.analytics} reviews={ws.reviews} />
 
-        {/* Tabs: daisyUI */}
-        <div className="tabs tabs-box mb-6 w-fit" role="tablist" aria-label="Workspace sections">
-          {(
-            [
-              ["desk", "Desk"],
-              ["autopilot", "Autopilot"],
-              ["ledger", "Ledger"],
-              ["settings", "Settings"],
-            ] as const
-          ).map(([v, label]) => (
-            <button
-              key={v}
-              role="tab"
-              aria-selected={tab === v}
-              className={`tab ${tab === v ? "tab-active" : ""}`}
-              onClick={() => setTab(v)}
-            >
-              {label}
-              {v === "autopilot" &&
-              ws.reviews.some((r) => r.triage?.lane === "auto" && r.triage?.status === "pending")
-                ? " ●"
-                : ""}
-            </button>
-          ))}
+        {/* Navigation tabs + Desk view switcher */}
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+          <div className="tabs tabs-box w-fit" role="tablist" aria-label="Workspace sections">
+            {(
+              [
+                ["desk", "Desk"],
+                ["autopilot", "Autopilot"],
+                ["ledger", "Ledger"],
+                ["settings", "Settings"],
+              ] as const
+            ).map(([v, label]) => (
+              <button
+                key={v}
+                type="button"
+                role="tab"
+                aria-selected={tab === v}
+                className={`tab ${tab === v ? "tab-active" : ""}`}
+                onClick={() => setTab(v)}
+              >
+                {label}
+                {v === "autopilot" &&
+                ws.reviews.some((r) => r.triage?.lane === "auto" && r.triage?.status === "pending")
+                  ? " ●"
+                  : ""}
+              </button>
+            ))}
+          </div>
+
+          {tab === "desk" && (
+            <div className="flex items-center gap-2">
+              {deskView === "table" && selected && (
+                <button
+                  type="button"
+                  className="btn btn-outline btn-sm rd-mono"
+                  onClick={() => setDeskView("queue")}
+                >
+                  Open selected in Queue
+                </button>
+              )}
+              <div className="rd-tabs" role="group" aria-label="Desk view mode">
+                <button
+                  type="button"
+                  aria-pressed={deskView === "queue"}
+                  onClick={() => setDeskView("queue")}
+                  className={`rd-tab inline-flex items-center gap-1.5 ${
+                    deskView === "queue" ? "rd-tab-active" : ""
+                  }`}
+                >
+                  <LayoutList className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Queue</span>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={deskView === "table"}
+                  onClick={() => setDeskView("table")}
+                  className={`rd-tab inline-flex items-center gap-1.5 ${
+                    deskView === "table" ? "rd-tab-active" : ""
+                  }`}
+                >
+                  <Table2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Full table</span>
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
         {note && (
-          <div className="alert alert-success mb-6" role="status">
+          <div className="alert alert-success mb-5" role="status">
             <span className="text-sm">{note}</span>
           </div>
         )}
 
         {googleNote && (
           <div
-            className={`alert mb-6 ${initialGoogleStatus === "connected" ? "alert-success" : "alert-warning"}`}
+            className={`alert mb-5 ${initialGoogleStatus === "connected" ? "alert-success" : "alert-warning"}`}
             role="status"
           >
             <span className="text-sm">{googleNote}</span>
@@ -490,32 +483,96 @@ export default function Dashboard({
         )}
 
         {!ws.user.emailVerified && (
-          <div className="alert alert-warning mb-6" role="status">
+          <div className="alert alert-warning mb-5" role="status">
             <span className="text-sm">
               <strong>Verify your email</strong>. {ws.user.email} is not verified yet. Verification
               keeps your account recoverable.
             </span>
-            <button className="btn btn-outline btn-sm" onClick={resendVerification}>
+            <button type="button" className="btn btn-outline btn-sm" onClick={resendVerification}>
               Resend verification link
             </button>
           </div>
         )}
 
         <div key={tab} className="rd-enter">
-          {tab === "desk" && (
+          {tab === "desk" && deskView === "queue" && (
             <section className="grid gap-6 lg:grid-cols-[380px_1fr]">
-              {/* Inbox */}
-              <div className="card card-border bg-base-100 flex max-h-[72vh] flex-col p-5">
-                <div className="mb-3 flex flex-wrap gap-2 items-start">
+              <InboxRail
+                reviews={visible}
+                selectedId={selectedId}
+                onSelect={(id) => setSelectedId(id)}
+                filter={filter}
+                onFilterChange={setFilter}
+                searchQuery={searchQuery}
+                onSearchChange={setSearchQuery}
+                sourceFilter={sourceFilter}
+                onSourceFilterChange={setSourceFilter}
+                sources={SOURCES}
+                pendingCount={pendingIds.length}
+                batchBusy={batchBusy}
+                onAnalyzeAll={() => void analyze(pendingIds)}
+                googleConnected={cred?.status === "connected"}
+                onFetchGoogle={() => void fetchGoogle()}
+                onImportCsv={importCsv}
+                onExportReviewsCsv={exportCsv}
+                onExportTriageCsv={exportTriageCsv}
+              />
+
+              <ReviewDetail
+                review={selected}
+                business={ws.business}
+                busyReview={busyReview === selected?.id}
+                draftEdit={draftEdit}
+                onDraftChange={setDraftEdit}
+                draftHistory={selected ? (draftHistory[selected.id] ?? []) : []}
+                onSnapshotHistory={(version) => selected && snapshotDraft(selected.id, version)}
+                onRevertDraft={revertDraft}
+                tone={tone}
+                onAnalyzeOne={(r) => void analyzeOne(r)}
+                onReanalyzeWithTone={(nextTone) =>
+                  selected && void reanalyzeWithTone(selected, nextTone)
+                }
+                onRecord={() =>
+                  selected?.triage &&
+                  void act(
+                    { type: "record", triageId: selected.triage.id, draft: draftEdit },
+                    "Recorded in your workspace.",
+                  )
+                }
+                onDismiss={() =>
+                  selected?.triage &&
+                  void act({ type: "dismiss", triageId: selected.triage.id }, "Draft dismissed.")
+                }
+                onUndo={() =>
+                  selected &&
+                  void act(
+                    { type: "undo", reviewId: selected.id },
+                    "Reply undone; the review is back in the desk.",
+                  )
+                }
+                onCopy={copyText}
+              />
+            </section>
+          )}
+
+          {tab === "desk" && deskView === "table" && (
+            <section className="space-y-4">
+              {/* Full-width filter & export bar for table view */}
+              <div className="card card-border flex flex-wrap items-center justify-between gap-3 bg-base-100 px-4 py-3">
+                <div className="flex flex-wrap items-center gap-2">
                   <div
-                    className="tabs tabs-box tabs-xs flex-1"
+                    className="tabs tabs-box tabs-xs flex flex-nowrap items-center"
                     role="group"
-                    aria-label="Inbox filter"
+                    aria-label="Table filter"
                   >
                     {(["all", "pending", "replied"] as const).map((f) => (
                       <button
                         key={f}
-                        className={`tab ${filter === f ? "tab-active" : ""}`}
+                        type="button"
+                        className={`tab whitespace-nowrap shrink-0 capitalize ${
+                          filter === f ? "tab-active" : ""
+                        }`}
+                        aria-pressed={filter === f}
                         onClick={() => setFilter(f)}
                       >
                         {f}
@@ -524,14 +581,14 @@ export default function Dashboard({
                   </div>
                   <input
                     type="text"
-                    className="input input-sm flex-1 sm:w-[240px] font-mono text-xs"
+                    className="input input-sm w-full sm:w-[240px] font-mono text-xs"
                     placeholder="Search reviews by text or author…"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     aria-label="Search reviews"
                   />
                   <select
-                    className="select select-sm w-auto min-w-[120px] mt-1 sm:mt-0"
+                    className="select select-sm w-auto min-w-[120px]"
                     value={sourceFilter}
                     onChange={(e) => setSourceFilter(e.target.value)}
                     aria-label="Filter by source"
@@ -543,27 +600,13 @@ export default function Dashboard({
                       </option>
                     ))}
                   </select>
-                  <span className="rd-mono text-xs whitespace-nowrap mt-1 sm:mt-0">Tone:</span>
-                  <select
-                    className="select select-sm w-auto min-w-[120px] mt-1 sm:mt-0"
-                    value={tone}
-                    onChange={(e) => setTone(e.target.value as "warm" | "formal" | "apologetic")}
-                    aria-label="Reply tone"
-                  >
-                    <option value="warm">Warm</option>
-                    <option value="formal">Formal</option>
-                    <option value="apologetic">Apologetic</option>
-                  </select>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
                   <button
-                    className="btn btn-outline btn-sm mt-1 sm:mt-0"
-                    onClick={() => selected && reanalyzeWithTone(selected, tone)}
-                    disabled={!selected || !selected.triage}
-                  >
-                    Re-analyze
-                  </button>
-                  <button
-                    className="btn btn-primary btn-sm mt-1 sm:mt-0"
-                    onClick={() => analyze(pendingIds)}
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => void analyze(pendingIds)}
                     disabled={batchBusy || !pendingIds.length}
                   >
                     {batchBusy ? (
@@ -575,309 +618,38 @@ export default function Dashboard({
                         ? `Analyze all (${pendingIds.length})`
                         : "Inbox analyzed"}
                   </button>
-                  {cred?.status === "connected" && (
-                    <button className="btn btn-outline btn-sm mt-1 sm:mt-0" onClick={fetchGoogle}>
-                      Fetch from Google
-                    </button>
-                  )}
-                  <button
-                    className="btn btn-outline btn-sm mt-1 sm:mt-0"
-                    onClick={() => setShowImport(!showImport)}
-                  >
-                    Import CSV
-                  </button>
-                  <button
-                    className="btn btn-outline btn-sm rd-mono mt-1 sm:mt-0"
-                    onClick={exportCsv}
-                  >
+                  <button type="button" className="btn btn-outline btn-sm rd-mono" onClick={exportCsv}>
                     Export reviews CSV
                   </button>
                   <button
-                    className="btn btn-outline btn-sm rd-mono mt-1 sm:mt-0"
+                    type="button"
+                    className="btn btn-outline btn-sm rd-mono"
                     onClick={exportTriageCsv}
                   >
                     Export triage CSV
                   </button>
                 </div>
-
-                {showImport && (
-                  <div className="mb-3 space-y-2">
-                    <textarea
-                      className="textarea w-full min-h-[80px] font-mono text-xs"
-                      placeholder={'stars,text per line, e.g. 4,"Great food but slow service"'}
-                      value={csv}
-                      onChange={(e) => setCsv(e.target.value)}
-                      aria-label="CSV import"
-                    />
-                    <div className="flex flex-wrap items-center gap-2">
-                      <select
-                        className="select select-sm w-auto min-w-[130px]"
-                        value={importSource}
-                        onChange={(e) => setImportSource(e.target.value)}
-                        aria-label="Import source"
-                      >
-                        {SOURCES.filter((s) => s !== "demo" && s !== "google").map((s) => (
-                          <option key={s} value={s}>
-                            {s}
-                          </option>
-                        ))}
-                      </select>
-                      <button className="btn btn-neutral btn-sm flex-1" onClick={importCsv}>
-                        Import reviews
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                <div className="rd-scroll -mx-2 flex-1 overflow-y-auto px-2">
-                  <SortableTable
-                    reviews={visible}
-                    onSelect={(id) => setSelectedId(id)}
-                    selectedId={selectedId}
-                    onAnalyze={(id) => analyzeOne(visible.find((r) => r.id === id)!)}
-                    onRecord={(triageId, draft) =>
-                      act(
-                        { type: "record", triageId, draft },
-                        "Recorded in your workspace (demo; nothing is sent to Google).",
-                      )
-                    }
-                    onDismiss={(triageId) => act({ type: "dismiss", triageId }, "Draft dismissed.")}
-                    onCopy={(text) => {
-                      navigator.clipboard?.writeText(text);
-                      setNote("Draft copied to clipboard.");
-                    }}
-                    onBulkRecord={bulkRecord}
-                    onBulkDismiss={bulkDismiss}
-                    onBulkCopy={bulkCopyDrafts}
-                  />
-                  {!visible.length && (
-                    <p className="rd-mono py-8 text-center">Nothing here under this filter.</p>
-                  )}
-                </div>
               </div>
 
-              {/* Detail */}
-              <div className="space-y-5">
-                {!selected && (
-                  <div className="card card-border bg-base-100 p-10 text-center rd-mono">
-                    Select a review from the inbox.
-                  </div>
-                )}
-                {selected && (
-                  <>
-                    <div className="card card-border bg-base-100 p-6">
-                      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-3">
-                          <Stars stars={selected.stars} />
-                          <span className="rd-mono">
-                            {selected.author || "Reviewer"} · {selected.date || "recent"}
-                          </span>
-                        </div>
-                        <span className="badge badge-ghost font-mono">
-                          {selected.triage?.reviewLanguage || "(none)"}
-                        </span>
-                      </div>
-                      <p className="whitespace-pre-wrap text-[15px] leading-relaxed text-[#111827]">
-                        {selected.text || "(no text, star rating only)"}
-                      </p>
-                      {selected.triage?.reviewTranslation && (
-                        <div className="mt-4 border-t border-dashed border-base-300 pt-3">
-                          <div className="rd-kicker mb-1">What it says (owner copy)</div>
-                          <p className="text-sm italic text-[#374151]">
-                            {selected.triage.reviewTranslation}
-                          </p>
-                        </div>
-                      )}
-                    </div>
-
-                    {!selected.triage && (
-                      <div className="card card-border bg-base-100 p-6 text-center">
-                        <p className="rd-mono mb-4">Not analyzed yet.</p>
-                        <button
-                          className="btn btn-neutral"
-                          onClick={() => analyzeOne(selected)}
-                          disabled={busyReview === selected.id}
-                        >
-                          {busyReview === selected.id ? (
-                            <span
-                              className="loading loading-spinner loading-sm"
-                              aria-hidden="true"
-                            />
-                          ) : null}
-                          {busyReview === selected.id ? "Thinking" : "Analyze this review"}
-                        </button>
-                      </div>
-                    )}
-
-                    {selected.triage && (
-                      <>
-                        <TriageBanner triage={selected.triage} />
-
-                        {selected.triage.draftReply && (
-                          <div className="card card-border bg-base-100 p-6">
-                            <ReplyComposer
-                              draft={selected.triage.draftReply}
-                              translation={selected.triage.draftTranslation}
-                              languageUsed={selected.triage.languageUsed}
-                              value={draftEdit}
-                              onChange={setDraftEdit}
-                              signOff={ws.business?.signOff}
-                              ownerLanguage={ws.business?.ownerLanguage}
-                              editable={!selected.hasReply}
-                            />
-                            {!selected.hasReply && (
-                              <ReplyTemplates
-                                onInsert={(phrase) => {
-                                  setDraftEdit((prev) => (prev ? `${prev} ${phrase}` : phrase));
-                                }}
-                              />
-                            )}
-                            {selected.id && draftHistory[selected.id]?.length && (
-                              <div className="mt-3 rounded-lg border border-base-300 bg-base-200 p-3">
-                                <div className="flex items-center justify-between gap-2 mb-2">
-                                  <span className="rd-kicker text-xs">Draft versions</span>
-                                  <span className="rd-mono text-xs">
-                                    {draftHistory[selected.id]!.length} saved
-                                  </span>
-                                </div>
-                                <div className="flex flex-wrap gap-2">
-                                  {draftHistory[selected.id]!.map((v, i) => (
-                                    <button
-                                      key={i}
-                                      className="btn btn-ghost btn-xs rd-mono"
-                                      onClick={() => revertDraft(selected.id, v)}
-                                      title="Revert to this version"
-                                    >
-                                      v{i + 1}
-                                    </button>
-                                  ))}
-                                </div>
-                              </div>
-                            )}
-                            <div className="mt-4 flex flex-wrap items-center gap-3">
-                              {!selected.hasReply ? (
-                                <>
-                                  <CopyReviewAndReply
-                                    review={selected}
-                                    draft={draftEdit || selected.triage!.draftReply || ""}
-                                    signOff={ws.business?.signOff}
-                                    onCopied={() =>
-                                      setNote("Reviewer + reply copied to clipboard.")
-                                    }
-                                  />
-                                  <button
-                                    className="btn btn-primary"
-                                    onClick={() =>
-                                      act(
-                                        {
-                                          type: "record",
-                                          triageId: selected.triage!.id,
-                                          draft: draftEdit,
-                                        },
-                                        "Recorded in your workspace (demo; nothing is sent to Google).",
-                                      )
-                                    }
-                                  >
-                                    Approve &amp; record
-                                  </button>
-                                  <button
-                                    className="btn btn-outline"
-                                    onClick={() =>
-                                      act(
-                                        { type: "dismiss", triageId: selected.triage!.id },
-                                        "Draft dismissed.",
-                                      )
-                                    }
-                                  >
-                                    Dismiss
-                                  </button>
-                                  <button
-                                    className="btn btn-ghost btn-sm rd-mono"
-                                    onClick={() => {
-                                      navigator.clipboard?.writeText(
-                                        draftEdit || selected.triage!.draftReply || "",
-                                      );
-                                      setNote("Draft copied to clipboard.");
-                                    }}
-                                  >
-                                    Copy draft only
-                                  </button>
-                                </>
-                              ) : (
-                                <>
-                                  <span className="badge badge-soft badge-success font-mono">
-                                    {selected.replyMode === "sent"
-                                      ? "Sent via Google API"
-                                      : "Recorded in your workspace"}
-                                  </span>
-                                  <button
-                                    className="btn btn-outline btn-sm"
-                                    onClick={() =>
-                                      act(
-                                        { type: "undo", reviewId: selected.id },
-                                        "Reply undone; the review is back in the desk.",
-                                      )
-                                    }
-                                  >
-                                    Undo
-                                  </button>
-                                  <button
-                                    className="btn btn-ghost btn-sm rd-mono"
-                                    onClick={() => {
-                                      navigator.clipboard?.writeText(selected.replyText ?? "");
-                                      setNote("Reply copied to clipboard.");
-                                    }}
-                                  >
-                                    Copy reply
-                                  </button>
-                                </>
-                              )}
-                            </div>
-                          </div>
-                        )}
-
-                        {selected.triage.action === "hold" &&
-                          selected.triage.ownerChecklist.length > 0 && (
-                            <div className="card card-border bg-base-100 p-6">
-                              <CheckFactsCard triage={selected.triage} />
-                            </div>
-                          )}
-
-                        {selected.triage.action === "reply_needs_owner" &&
-                          selected.triage.draftReply && (
-                            <div className="card card-border bg-base-100 p-6">
-                              <CheckFactsCard triage={selected.triage} />
-                            </div>
-                          )}
-
-                        {selected.triage.action === "report" && selected.triage.reportNote && (
-                          <div className="card card-border bg-base-100 p-6">
-                            <span className="rd-kicker mb-2 block">
-                              For Google&apos;s report form
-                            </span>
-                            <p className="text-sm text-[#374151]">{selected.triage.reportNote}</p>
-                            <p className="rd-mono mt-3">
-                              Submit via Google&apos;s own &ldquo;report review&rdquo; option. Copy
-                              this note.
-                            </p>
-                          </div>
-                        )}
-
-                        {!selected.hasReply && (
-                          <div className="mt-4 p-3 rounded-lg border border-base-300 bg-base-200 text-xs text-[#6B7280]">
-                            <span className="rd-kicker block mb-1">Keyboard shortcuts</span>
-                            <span className="font-mono">A</span> Analyze ·{" "}
-                            <span className="font-mono">R</span> Record ·{" "}
-                            <span className="font-mono">C</span> Copy draft ·{" "}
-                            <span className="font-mono">D</span> Dismiss ·{" "}
-                            <span className="font-mono">V</span> Revert draft
-                          </div>
-                        )}
-                      </>
-                    )}
-                  </>
-                )}
-              </div>
+              <SortableTable
+                reviews={visible}
+                onSelect={(id) => setSelectedId(id)}
+                selectedId={selectedId}
+                onAnalyze={(id) => {
+                  const target = visible.find((r) => r.id === id);
+                  if (target) void analyzeOne(target);
+                }}
+                onRecord={(triageId, draft) =>
+                  void act({ type: "record", triageId, draft }, "Recorded in your workspace.")
+                }
+                onDismiss={(triageId) =>
+                  void act({ type: "dismiss", triageId }, "Draft dismissed.")
+                }
+                onCopy={(text) => copyText(text, "Draft copied to clipboard.")}
+                onBulkRecord={bulkRecord}
+                onBulkDismiss={bulkDismiss}
+                onBulkCopy={bulkCopyDrafts}
+              />
             </section>
           )}
 
@@ -889,6 +661,7 @@ export default function Dashboard({
               onOpenDesk={(id) => {
                 setSelectedId(id);
                 setTab("desk");
+                setDeskView("queue");
               }}
             />
           )}

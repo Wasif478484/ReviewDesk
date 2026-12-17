@@ -73,3 +73,6 @@ venv/
 
 # Workspace tooling
 .agents/
+
+# Local third-party app bundle, not project source.
+Qwen/
