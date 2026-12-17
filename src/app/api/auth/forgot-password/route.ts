@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/server/db";
 import { issueAuthToken } from "@/lib/server/authtoken";
 import { sendMail } from "@/lib/server/mail";
+import { isProduction } from "@/lib/server/env";
 
 /**
  * POST /api/auth/forgot-password, always answers ok (no account
@@ -36,13 +37,16 @@ export async function POST(req: Request) {
     });
 
     if (result.transport === "console") {
-      // Dev/self-hosted without SMTP: hand the link back so the flow works.
-      return NextResponse.json({
-        ...generic,
-        devLink: link,
-        devNote:
-          "SMTP is not configured on this deployment, so the link is shown here and logged on the server.",
-      });
+      if (!isProduction()) {
+        // Dev/self-hosted without SMTP: hand the link back so the flow works.
+        return NextResponse.json({
+          ...generic,
+          devLink: link,
+          devNote:
+            "SMTP is not configured on this deployment, so the link is shown here and logged on the server.",
+        });
+      }
+      return NextResponse.json(generic);
     }
     if (!result.delivered) {
       return NextResponse.json(

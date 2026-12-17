@@ -3,12 +3,29 @@
 import { useMemo } from "react";
 import { AlertTriangle, CheckCircle2, Copy, RotateCcw } from "lucide-react";
 import { checkDraft, TONES, type Tone } from "@/lib/engine/prompts";
+import { findBannedPhrases } from "@/lib/brand-voice";
 import {
   CopyReviewAndReply,
   ReplyComposer,
   ReplyTemplates,
 } from "@/components/shared/bits";
 import { TONE_LABELS, type BusinessData, type ReviewData } from "@/types/reviewdesk";
+
+/** Prepend the owner's greeting and append the sign-off for clipboard copies. */
+export function formatReplyForCopy(text: string, business: BusinessData | null): string {
+  const trimmed = text.trim();
+  if (!trimmed) return text;
+  let out = trimmed;
+  const greeting = business?.greeting?.trim();
+  if (greeting && !out.toLowerCase().startsWith(greeting.toLowerCase())) {
+    out = `${greeting}\n\n${out}`;
+  }
+  const signOff = business?.signOff?.trim();
+  if (signOff && !out.endsWith(signOff)) {
+    out = `${out}\n\n${signOff}`;
+  }
+  return out;
+}
 
 interface DraftEditorProps {
   review: ReviewData;
@@ -61,17 +78,17 @@ export default function DraftEditor({
     [draftEdit, business?.allowedOffers, business?.contactLine, triage.draftTranslation],
   );
 
-  function formatReplyForCopy(text: string): string {
-    const trimmed = text.trim();
-    const signOff = business?.signOff?.trim();
-    if (signOff && trimmed && !trimmed.endsWith(signOff)) {
-      return `${trimmed}\n\n${signOff}`;
-    }
-    return text;
-  }
+  const bannedHits = useMemo(
+    () =>
+      findBannedPhrases(
+        `${activeDraft}\n${triage.draftTranslation ?? ""}`,
+        business?.bannedPhrases ?? [],
+      ),
+    [activeDraft, triage.draftTranslation, business?.bannedPhrases],
+  );
 
   function handleCopyAndRecord() {
-    const formatted = formatReplyForCopy(activeDraft);
+    const formatted = formatReplyForCopy(activeDraft, business);
     if (formatted) {
       void navigator.clipboard?.writeText(formatted).catch(() => {});
     }
@@ -181,6 +198,28 @@ export default function DraftEditor({
         </div>
       )}
 
+      {/* Brand-voice warning: never blocks copying or recording */}
+      {!review.hasReply && bannedHits.length > 0 && (
+        <div
+          className="rounded-lg border p-3"
+          style={{
+            background: "#FBF3D9",
+            borderColor: "rgba(133, 77, 14, 0.35)",
+            color: "#854D0E",
+          }}
+          role="status"
+        >
+          <p className="rd-kicker mb-1" style={{ color: "#854D0E" }}>
+            Brand voice
+          </p>
+          <p className="text-xs text-[#374151]">
+            Brand voice: avoid using{" "}
+            <span className="font-semibold">{bannedHits.map((hit) => `“${hit}”`).join(", ")}</span>.
+            This is a warning only; you can still copy and record the reply.
+          </p>
+        </div>
+      )}
+
       {/* Composer with blur boundary snapshot */}
       <div
         onBlurCapture={(e) => {
@@ -261,12 +300,14 @@ export default function DraftEditor({
               disabled={!activeDraft.trim()}
             >
               <Copy className="h-4 w-4" aria-hidden="true" />
-              Copy &amp; Record
+              Copy &amp; Mark Recorded
             </button>
             <button
               type="button"
               className="btn btn-outline btn-sm rd-mono"
-              onClick={() => onCopy(formatReplyForCopy(activeDraft), "Draft copied to clipboard.")}
+              onClick={() =>
+                onCopy(formatReplyForCopy(activeDraft, business), "Draft copied to clipboard.")
+              }
               disabled={!activeDraft.trim()}
             >
               Copy draft

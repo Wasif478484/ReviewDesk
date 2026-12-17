@@ -8,7 +8,18 @@
  * deployment runs with SMTP configured.
  */
 
-import { mailFrom, smtpHost, smtpPass, smtpPort, smtpUser } from "@/lib/server/env";
+import {
+  isProduction,
+  mailFrom,
+  smtpHost,
+  smtpPass,
+  smtpPort,
+  smtpUser,
+} from "@/lib/server/env";
+
+const SMTP_CONNECTION_TIMEOUT_MS = 10_000;
+const SMTP_GREETING_TIMEOUT_MS = 10_000;
+const SMTP_SOCKET_TIMEOUT_MS = 15_000;
 
 export interface MailResult {
   delivered: boolean;
@@ -34,6 +45,9 @@ export async function sendMail(opts: {
         port: smtpPort(),
         secure: smtpPort() === 465,
         auth: { user: smtpUser(), pass: smtpPass() },
+        connectionTimeout: SMTP_CONNECTION_TIMEOUT_MS,
+        greetingTimeout: SMTP_GREETING_TIMEOUT_MS,
+        socketTimeout: SMTP_SOCKET_TIMEOUT_MS,
       });
       await transport.sendMail({
         from: mailFrom() || smtpUser(),
@@ -52,7 +66,11 @@ export async function sendMail(opts: {
       };
     }
   }
-  // No SMTP: log so the operator can hand the link over manually.
-  console.log(`[mail:console] To: ${opts.to}\nSubject: ${opts.subject}\n${opts.text}`);
+  if (!isProduction()) {
+    // No SMTP in dev: log so the operator can hand the link over manually.
+    console.log(`[mail:console] To: ${opts.to}\nSubject: ${opts.subject}\n${opts.text}`);
+  } else {
+    console.warn(`[mail:console] SMTP is not configured; "${opts.subject}" was not sent.`);
+  }
   return { delivered: false, transport: "console" };
 }

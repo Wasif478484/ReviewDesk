@@ -10,11 +10,13 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { LayoutList, Table2 } from "lucide-react";
 import { TONES, type Tone } from "@/lib/engine/prompts";
 import { buildReviewsCsv, buildTriageCsv } from "@/lib/csv";
+import { sortReviews } from "@/lib/sort";
 import { LogoMark } from "@/components/shared/bits";
 import SortableTable from "@/components/shared/SortableTable";
 import AutopilotTab from "@/components/dashboard/AutopilotTab";
 import DeskStatsBar from "@/components/dashboard/DeskStatsBar";
-import InboxRail, { type InboxFilter } from "@/components/dashboard/InboxRail";
+import { formatReplyForCopy } from "@/components/dashboard/DraftEditor";
+import InboxRail, { QUICK_FILTERS, type InboxFilter } from "@/components/dashboard/InboxRail";
 import LedgerTab from "@/components/dashboard/LedgerTab";
 import ReviewDetail from "@/components/dashboard/ReviewDetail";
 import SettingsTab from "@/components/dashboard/SettingsTab";
@@ -73,6 +75,7 @@ export default function Dashboard({
   const [tone, setTone] = useState<Tone>(() => normalizeTone(initial.business?.replyTone));
   const [draftHistory, setDraftHistory] = useState<Record<string, string[]>>({});
   const [searchQuery, setSearchQuery] = useState("");
+  const [undoTarget, setUndoTarget] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     const res = await fetch("/api/workspace");
@@ -153,7 +156,7 @@ export default function Dashboard({
   );
 
   const act = useCallback(
-    async (body: Record<string, unknown>, fallbackOkNote: string) => {
+    async (body: Record<string, unknown>, fallbackOkNote: string): Promise<boolean> => {
       setNote("");
       const res = await fetch("/api/reviews/actions", {
         method: "POST",
@@ -167,9 +170,34 @@ export default function Dashboard({
           : (data.message ?? data.error ?? "Action failed."),
       );
       await refresh();
+      return res.ok;
     },
     [refresh],
   );
+
+  const recordReview = useCallback(
+    async (body: Record<string, unknown>, reviewId: string | null | undefined) => {
+      setUndoTarget(null);
+      const ok = await act(body, "Recorded in your workspace.");
+      if (ok && reviewId) setUndoTarget(reviewId);
+    },
+    [act],
+  );
+
+  const undoReview = useCallback(
+    async (reviewId: string) => {
+      setUndoTarget((cur) => (cur === reviewId ? null : cur));
+      await act({ type: "undo", reviewId }, "Reply undone; the review is back in the desk.");
+    },
+    [act],
+  );
+
+  // Auto-dismiss the undo toast after 10 seconds; cleanup on change/unmount.
+  useEffect(() => {
+    if (!undoTarget) return;
+    const timer = window.setTimeout(() => setUndoTarget(null), 10_000);
+    return () => window.clearTimeout(timer);
+  }, [undoTarget]);
 
   // Keyboard shortcuts on Desk tab: A=analyze, R=record, C=copy draft, D=dismiss, V=revert
   useEffect(() => {
@@ -189,9 +217,16 @@ export default function Dashboard({
         void analyzeOne(selected);
       } else if (key === "r" && selected.triage && !selected.hasReply) {
         e.preventDefault();
-        void act(
+        const formatted = formatReplyForCopy(
+          draftEdit || selected.triage.draftReply || "",
+          ws.business,
+        );
+        if (formatted) {
+          void navigator.clipboard?.writeText(formatted).catch(() => {});
+        }
+        void recordReview(
           { type: "record", triageId: selected.triage.id, draft: draftEdit },
-          "Recorded in your workspace.",
+          selected.id,
         );
       } else if (key === "c" && selected.triage) {
         e.preventDefault();
@@ -207,28 +242,50 @@ export default function Dashboard({
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [tab, selected, draftEdit, draftHistory, analyzeOne, act, copyText, revertDraft]);
+  }, [
+    tab,
+    selected,
+    draftEdit,
+    draftHistory,
+    analyzeOne,
+    act,
+    recordReview,
+    copyText,
+    revertDraft,
+    ws.business,
+  ]);
 
-  const visible = useMemo(
-    () =>
-      ws.reviews
-        .filter((r) => {
-          if (filter === "pending") return !r.hasReply;
-          if (filter === "replied") return r.hasReply;
-          return true;
-        })
-        .filter((r) => {
-          if (sourceFilter !== "all" && r.source !== sourceFilter) return false;
-          if (!searchQuery) return true;
-          const q = searchQuery.toLowerCase();
-          return (
-            (r.text ?? "").toLowerCase().includes(q) ||
-            (r.author ?? "").toLowerCase().includes(q) ||
-            (r.stars ?? 0).toString().includes(q)
-          );
-        }),
-    [ws.reviews, filter, sourceFilter, searchQuery],
-  );
+  const visible = useMemo(() => {
+    const filtered = ws.reviews
+      .filter((r) => {
+        if (filter === "pending") return !r.hasReply;
+        if (filter === "replied") return r.hasReply;
+        if (filter === "hold") return r.triage?.action === "hold";
+        if (filter === "check_facts") return r.triage?.action === "reply_needs_owner";
+        if (filter === "low_unreplied")
+          return !r.hasReply && typeof r.stars === "number" && r.stars <= 2;
+        if (filter === "roman_urdu")
+          return (r.triage?.reviewLanguage ?? "").toLowerCase().includes("roman urdu");
+        return true;
+      })
+      .filter((r) => {
+        if (sourceFilter !== "all" && r.source !== sourceFilter) return false;
+        if (!searchQuery) return true;
+        const q = searchQuery.toLowerCase();
+        return (
+          (r.text ?? "").toLowerCase().includes(q) ||
+          (r.author ?? "").toLowerCase().includes(q) ||
+          (r.stars ?? 0).toString().includes(q)
+        );
+      });
+    // Demo contract: holds first, then urgency, then unreplied before replied.
+    const unrepliedFirst = [
+      ...filtered.filter((r) => !r.hasReply),
+      ...filtered.filter((r) => r.hasReply),
+    ];
+    const byPriority = sortReviews(unrepliedFirst, { key: "priority", dir: "asc" });
+    return sortReviews(byPriority, { key: "action", dir: "asc" });
+  }, [ws.reviews, filter, sourceFilter, searchQuery]);
 
   const pendingIds = useMemo(
     () => ws.reviews.filter((r) => !r.hasReply && !r.triage).map((r) => r.id),
@@ -354,6 +411,7 @@ export default function Dashboard({
   }
 
   const cred = ws.credential;
+  const activeQuickFilter = QUICK_FILTERS.find((q) => q.value === filter)?.label ?? null;
 
   const googleNote =
     initialGoogleStatus === "connected"
@@ -532,24 +590,19 @@ export default function Dashboard({
                 onReanalyzeWithTone={(nextTone) =>
                   selected && void reanalyzeWithTone(selected, nextTone)
                 }
-                onRecord={() =>
-                  selected?.triage &&
-                  void act(
-                    { type: "record", triageId: selected.triage.id, draft: draftEdit },
-                    "Recorded in your workspace.",
-                  )
-                }
+                onRecord={() => {
+                  if (selected?.triage) {
+                    void recordReview(
+                      { type: "record", triageId: selected.triage.id, draft: draftEdit },
+                      selected.id,
+                    );
+                  }
+                }}
                 onDismiss={() =>
                   selected?.triage &&
                   void act({ type: "dismiss", triageId: selected.triage.id }, "Draft dismissed.")
                 }
-                onUndo={() =>
-                  selected &&
-                  void act(
-                    { type: "undo", reviewId: selected.id },
-                    "Reply undone; the review is back in the desk.",
-                  )
-                }
+                onUndo={() => selected && void undoReview(selected.id)}
                 onCopy={copyText}
               />
             </section>
@@ -579,6 +632,20 @@ export default function Dashboard({
                       </button>
                     ))}
                   </div>
+                  {activeQuickFilter && (
+                    <span className="inline-flex items-center gap-1 rounded border border-[#93C5FD] bg-[#EFF6FF] px-2 py-0.5 text-xs font-semibold text-[#1E40AF]">
+                      Quick filter: {activeQuickFilter}
+                      <button
+                        type="button"
+                        className="inline-flex h-5 w-5 items-center justify-center rounded border border-[#93C5FD] bg-white text-sm leading-none text-[#1E40AF] hover:bg-[#DBEAFE]"
+                        onClick={() => setFilter("all")}
+                        aria-label="Clear quick filter"
+                        title="Clear quick filter"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  )}
                   <input
                     type="text"
                     className="input input-sm w-full sm:w-[240px] font-mono text-xs"
@@ -639,9 +706,10 @@ export default function Dashboard({
                   const target = visible.find((r) => r.id === id);
                   if (target) void analyzeOne(target);
                 }}
-                onRecord={(triageId, draft) =>
-                  void act({ type: "record", triageId, draft }, "Recorded in your workspace.")
-                }
+                onRecord={(triageId, draft) => {
+                  const reviewId = ws.reviews.find((r) => r.triage?.id === triageId)?.id ?? null;
+                  void recordReview({ type: "record", triageId, draft }, reviewId);
+                }}
                 onDismiss={(triageId) =>
                   void act({ type: "dismiss", triageId }, "Draft dismissed.")
                 }
@@ -669,6 +737,26 @@ export default function Dashboard({
           {tab === "settings" && <SettingsTab ws={ws} refresh={refresh} onNote={setNote} />}
         </div>
       </main>
+
+      {undoTarget && (
+        <div
+          role="status"
+          aria-live="polite"
+          aria-label="Reply recorded"
+          className="fixed bottom-4 right-4 z-50 flex max-w-[calc(100vw-2rem)] flex-wrap items-center gap-2.5 rounded-lg border border-base-300 bg-base-100 px-3.5 py-2.5 shadow-md print:hidden"
+        >
+          <span className="text-sm text-[#111827]">
+            Reply copied and recorded in your workspace.
+          </span>
+          <button
+            type="button"
+            className="btn btn-outline btn-xs rd-mono"
+            onClick={() => void undoReview(undoTarget)}
+          >
+            Undo
+          </button>
+        </div>
+      )}
     </div>
   );
 }

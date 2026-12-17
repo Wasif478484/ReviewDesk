@@ -9,6 +9,8 @@
  * that imports this will fail to build, which is the point.
  */
 
+import crypto from "crypto";
+
 function required(name: string): string {
   const value = process.env[name];
   if (!value || !value.trim()) {
@@ -62,6 +64,24 @@ export function appSecret(): string {
     );
   }
   return secret;
+}
+
+/** 32-byte key for session signing and AES-256-GCM; 64 hex chars in production. */
+export function getAppSecretBytes(): Buffer {
+  const secret = required("APP_SECRET");
+  if (/^[0-9a-fA-F]{64}$/.test(secret)) {
+    return Buffer.from(secret, "hex");
+  }
+  if (isProduction()) {
+    throw new Error(
+      "APP_SECRET must be 64 hex characters (32 bytes). Generate one with: openssl rand -hex 32",
+    );
+  }
+  return crypto.createHash("sha256").update(secret, "utf8").digest();
+}
+
+export function healthCheckToken(): string {
+  return optional("HEALTH_CHECK_TOKEN");
 }
 
 export function googleClientId(): string {

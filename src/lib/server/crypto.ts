@@ -7,14 +7,10 @@
  */
 
 import crypto from "crypto";
-import { appSecret } from "@/lib/server/env";
+import { getAppSecretBytes } from "@/lib/server/env";
 
 function secretKey(): Buffer {
-  const key = Buffer.from(appSecret(), "hex");
-  if (key.length !== 32) {
-    throw new Error("APP_SECRET must be 64 hex characters (32 bytes).");
-  }
-  return key;
+  return getAppSecretBytes();
 }
 
 /** Encrypt plaintext. Returns base64(iv).base64(ciphertext+tag). */
@@ -28,10 +24,13 @@ export function encrypt(plaintext: string): string {
 
 /** Decrypt a value produced by encrypt(). Throws if tampered. */
 export function decrypt(payload: string): string {
-  const [ivB64, dataB64] = payload.split(".");
+  const parts = payload.split(".");
+  if (parts.length !== 2) throw new Error("malformed ciphertext");
+  const [ivB64, dataB64] = parts;
   if (!ivB64 || !dataB64) throw new Error("malformed ciphertext");
   const iv = Buffer.from(ivB64, "base64");
   const data = Buffer.from(dataB64, "base64");
+  if (iv.length !== 12 || data.length < 16) throw new Error("malformed ciphertext");
   const enc = data.subarray(0, data.length - 16);
   const tag = data.subarray(data.length - 16);
   const decipher = crypto.createDecipheriv("aes-256-gcm", secretKey(), iv);

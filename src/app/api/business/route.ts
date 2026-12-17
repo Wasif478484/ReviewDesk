@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/server/db";
 import { requireUserId } from "@/lib/server/auth";
+import { parseBannedPhrases } from "@/lib/brand-voice";
 
 /** PUT /api/business, update the business profile + desk preferences. */
 export async function PUT(req: Request) {
@@ -20,9 +21,15 @@ export async function PUT(req: Request) {
         String(body.ownerName ?? "")
           .trim()
           .slice(0, 80) || "The Owner",
+      ...(body.greeting !== undefined
+        ? { greeting: String(body.greeting ?? "").trim().slice(0, 120) }
+        : {}),
       signOff: String(body.signOff ?? "")
         .trim()
         .slice(0, 120),
+      ...(body.bannedPhrases !== undefined
+        ? { bannedPhrases: JSON.stringify(parseBannedPhrases(body.bannedPhrases)) }
+        : {}),
       contactLine: String(body.contactLine ?? "")
         .trim()
         .slice(0, 160),

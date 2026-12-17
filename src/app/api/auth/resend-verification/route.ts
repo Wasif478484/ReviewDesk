@@ -3,6 +3,7 @@ import { db } from "@/lib/server/db";
 import { requireUserId } from "@/lib/server/auth";
 import { issueAuthToken } from "@/lib/server/authtoken";
 import { sendMail } from "@/lib/server/mail";
+import { isProduction } from "@/lib/server/env";
 
 /** POST /api/auth/resend-verification, issue and send a fresh verification link. */
 export async function POST(req: Request) {
@@ -22,13 +23,23 @@ export async function POST(req: Request) {
       text: `Hello ${user.name},\n\nVerify your ReviewDesk email address with this link (valid for 24 hours):\n\n${link}\n\nIf you did not sign up, you can ignore this message.`,
     });
     if (result.transport === "console") {
-      return NextResponse.json({
-        ok: true,
-        message: "Verification link generated.",
-        devLink: link,
-        devNote:
-          "SMTP is not configured on this deployment, so the link is shown here and logged on the server.",
-      });
+      if (!isProduction()) {
+        return NextResponse.json({
+          ok: true,
+          message: "Verification link generated.",
+          devLink: link,
+          devNote:
+            "SMTP is not configured on this deployment, so the link is shown here and logged on the server.",
+        });
+      }
+      return NextResponse.json(
+        {
+          ok: false,
+          error:
+            "Email delivery is not configured on this deployment, so no verification link could be sent.",
+        },
+        { status: 503 },
+      );
     }
     if (!result.delivered) {
       return NextResponse.json(

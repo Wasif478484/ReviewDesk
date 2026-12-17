@@ -4,6 +4,7 @@ import { hashPassword, createSession } from "@/lib/server/auth";
 import { ensureWorkspace } from "@/lib/server/workspace";
 import { issueAuthToken } from "@/lib/server/authtoken";
 import { sendMail } from "@/lib/server/mail";
+import { isProduction } from "@/lib/server/env";
 
 export async function POST(req: Request) {
   try {
@@ -54,7 +55,7 @@ export async function POST(req: Request) {
         subject: "ReviewDesk: verify your email",
         text: `Hello ${user.name},\n\nVerify your ReviewDesk email address with this link (valid for 24 hours):\n\n${link}\n\nIf you did not sign up, you can ignore this message.`,
       });
-      if (mail.transport === "console") {
+      if (mail.transport === "console" && !isProduction()) {
         verify = {
           devLink: link,
           devNote:

@@ -40,7 +40,9 @@ model Business {
   name          String   @default("Your Business")
   category      String   @default("restaurant")
   ownerName     String   @default("The Owner")
+  greeting      String   @default("")
   signOff       String   @default("")
+  bannedPhrases String   @default("[]") // JSON array of phrases from brand-voice.ts
   contactLine   String   @default("")
   allowedOffers String   @default("none")
   description   String   @default("")

@@ -3,17 +3,16 @@
  * cookie. Small and dependency-light on purpose.
  */
 
-import crypto from "crypto";
 import bcrypt from "bcryptjs";
 import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
-import { appSecret, isProduction } from "@/lib/server/env";
+import { getAppSecretBytes, isProduction } from "@/lib/server/env";
 
 const COOKIE = "rd_session";
 const MAX_AGE_SECONDS = 60 * 60 * 24 * 14; // 14 days
 
 function secret(): Uint8Array {
-  return crypto.createHash("sha256").update(appSecret(), "utf8").digest();
+  return getAppSecretBytes();
 }
 
 export async function hashPassword(password: string): Promise<string> {

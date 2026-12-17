@@ -13,6 +13,10 @@ dist/
 # Testing
 coverage/
 .nyc_output/
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
 
 # Personal learning context from the Skill Pack. It is the learner's own
 # notes, not a submission artifact, so it stays out of the public repo.

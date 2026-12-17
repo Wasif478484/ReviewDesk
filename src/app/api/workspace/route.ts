@@ -5,6 +5,7 @@ import { ensureWorkspace } from "@/lib/server/workspace";
 import { computePriority } from "@/lib/engine/priority";
 import { oauthConfigured } from "@/lib/server/google";
 import { mailConfigured } from "@/lib/server/mail";
+import { parseBannedPhrases } from "@/lib/brand-voice";
 
 /**
  * GET /api/workspace, boot payload for the single-page app:
@@ -162,7 +163,9 @@ export async function GET() {
         : null,
       googleOAuthConfigured: oauthConfigured(),
       mailConfigured: mailConfigured(),
-      business: user.business,
+      business: user.business
+        ? { ...user.business, bannedPhrases: parseBannedPhrases(user.business.bannedPhrases) }
+        : null,
       credential: user.credential
         ? {
             mode: user.credential.mode,

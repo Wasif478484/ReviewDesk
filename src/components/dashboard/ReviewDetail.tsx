@@ -48,6 +48,9 @@ export default function ReviewDetail({
     );
   }
 
+  const reviewTranslation = review.triage?.reviewTranslation?.trim() ?? "";
+  const draftTranslation = review.triage?.draftTranslation?.trim() ?? "";
+
   return (
     <div className="space-y-4">
       {/* Review header & body */}
@@ -69,12 +72,6 @@ export default function ReviewDetail({
         <p className="whitespace-pre-wrap text-[15px] leading-relaxed text-[#111827]">
           {review.text || "(no text, star rating only)"}
         </p>
-        {review.triage?.reviewTranslation && (
-          <div className="mt-4 border-t border-dashed border-base-300 pt-3">
-            <div className="rd-kicker mb-1">What it says (owner copy)</div>
-            <p className="text-sm italic text-[#374151]">{review.triage.reviewTranslation}</p>
-          </div>
-        )}
       </div>
 
       {/* Unanalyzed state */}
@@ -99,6 +96,36 @@ export default function ReviewDetail({
       {review.triage && (
         <>
           <TriageBanner triage={review.triage} />
+
+          {(reviewTranslation || draftTranslation) && (
+            <section
+              className="card card-border sticky top-16 z-10 bg-base-100 p-4"
+              aria-label="Side-by-side translation"
+            >
+              <div
+                className={`grid gap-3 ${
+                  reviewTranslation && draftTranslation ? "md:grid-cols-2" : "grid-cols-1"
+                }`}
+              >
+                {reviewTranslation && (
+                  <div className="min-w-0">
+                    <div className="rd-kicker mb-1">Review translation</div>
+                    <p dir="auto" className="whitespace-pre-wrap text-sm leading-snug text-[#374151]">
+                      {reviewTranslation}
+                    </p>
+                  </div>
+                )}
+                {draftTranslation && (
+                  <div className="min-w-0">
+                    <div className="rd-kicker mb-1">Draft translation</div>
+                    <p dir="auto" className="whitespace-pre-wrap text-sm leading-snug text-[#374151]">
+                      {draftTranslation}
+                    </p>
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
 
           {review.triage.draftReply && (
             <DraftEditor

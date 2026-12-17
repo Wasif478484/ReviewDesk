@@ -1,11 +1,27 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Download, Search, Sparkles, Upload } from "lucide-react";
 import { PriorityBadge, Stamp, Stars } from "@/components/shared/bits";
 import type { ReviewData } from "@/types/reviewdesk";
 
-export type InboxFilter = "all" | "pending" | "replied";
+export type InboxFilter =
+  | "all"
+  | "pending"
+  | "replied"
+  | "hold"
+  | "check_facts"
+  | "low_unreplied"
+  | "roman_urdu";
+
+export const QUICK_FILTERS: { value: InboxFilter; label: string }[] = [
+  { value: "hold", label: "Hold" },
+  { value: "check_facts", label: "Check Facts" },
+  { value: "low_unreplied", label: "1–2★ Unreplied" },
+  { value: "roman_urdu", label: "Roman Urdu" },
+];
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 interface InboxRailProps {
   reviews: ReviewData[];
@@ -52,6 +68,12 @@ export default function InboxRail({
   const [csvText, setCsvText] = useState("");
   const [importSource, setImportSource] = useState("imported");
   const [importing, setImporting] = useState(false);
+  const [nowMs, setNowMs] = useState<number | null>(null);
+
+  // Compute "now" after mount so SSR and hydration markup always match.
+  useEffect(() => {
+    setNowMs(Date.now());
+  }, []);
 
   async function handleImport() {
     if (!csvText.trim()) return;
@@ -105,6 +127,24 @@ export default function InboxRail({
             </option>
           ))}
         </select>
+      </div>
+
+      {/* Quick-filter pills: click active pill again to clear back to all */}
+      <div className="mb-2.5 flex flex-wrap gap-1.5" role="group" aria-label="Quick filters">
+        {QUICK_FILTERS.map((q) => {
+          const active = filter === q.value;
+          return (
+            <button
+              key={q.value}
+              type="button"
+              aria-pressed={active}
+              onClick={() => onFilterChange(active ? "all" : q.value)}
+              className={`btn btn-xs ${active ? "btn-primary" : "btn-outline"}`}
+            >
+              {q.label}
+            </button>
+          );
+        })}
       </div>
 
       {/* Search input */}
@@ -222,6 +262,12 @@ export default function InboxRail({
         ) : (
           reviews.map((r) => {
             const isSel = r.id === selectedId;
+            const parsedDate = Date.parse(r.date);
+            const staleUnreplied =
+              !r.hasReply &&
+              nowMs !== null &&
+              Number.isFinite(parsedDate) &&
+              nowMs - parsedDate > DAY_MS;
             return (
               <button
                 key={r.id}
@@ -236,9 +282,19 @@ export default function InboxRail({
                 }`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-1.5">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <Stars stars={r.stars} />
                     {r.triage?.priority && <PriorityBadge priority={r.triage.priority} />}
+                    {staleUnreplied && (
+                      <span
+                        className="badge badge-ghost badge-sm font-mono text-[10px]"
+                        title="Unreplied for more than 24 hours"
+                        aria-label="Unreplied for more than 24 hours"
+                      >
+                        <span aria-hidden="true">&gt;24h</span>
+                        <span className="sr-only">Unreplied for more than 24 hours</span>
+                      </span>
+                    )}
                   </div>
                   {r.hasReply ? (
                     <span className="badge badge-soft badge-success font-mono text-[10px]">

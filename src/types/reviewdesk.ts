@@ -39,7 +39,9 @@ export interface BusinessData {
   name: string;
   category: string;
   ownerName: string;
+  greeting: string;
   signOff: string;
+  bannedPhrases: string[];
   contactLine: string;
   allowedOffers: string;
   description: string;

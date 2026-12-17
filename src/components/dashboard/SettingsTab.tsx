@@ -12,6 +12,7 @@
 
 import { useState } from "react";
 import { COMMON_LANGUAGES, TONES } from "@/lib/engine/prompts";
+import { parseBannedPhrases } from "@/lib/brand-voice";
 import TemplateLibrary from "@/components/dashboard/TemplateLibrary";
 import TeamPanel from "@/components/dashboard/TeamPanel";
 import type { WorkspaceData } from "@/types/reviewdesk";
@@ -38,7 +39,11 @@ export default function SettingsTab({ ws, refresh, onNote }: SettingsTabProps) {
   const [name, setName] = useState(b?.name ?? "");
   const [category, setCategory] = useState(b?.category ?? "restaurant");
   const [ownerName, setOwnerName] = useState(b?.ownerName ?? "");
+  const [greeting, setGreeting] = useState(b?.greeting ?? "");
   const [signOff, setSignOff] = useState(b?.signOff ?? "");
+  const [bannedPhrasesText, setBannedPhrasesText] = useState(
+    (b?.bannedPhrases ?? []).join("\n"),
+  );
   const [contactLine, setContactLine] = useState(b?.contactLine ?? "");
   const [allowedOffers, setAllowedOffers] = useState(b?.allowedOffers ?? "none");
   const [description, setDescription] = useState(b?.description ?? "");
@@ -67,6 +72,7 @@ export default function SettingsTab({ ws, refresh, onNote }: SettingsTabProps) {
   async function saveBusiness() {
     setBusy(true);
     try {
+      const parsedBannedPhrases = parseBannedPhrases(bannedPhrasesText);
       const res = await fetch("/api/business", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
@@ -74,7 +80,9 @@ export default function SettingsTab({ ws, refresh, onNote }: SettingsTabProps) {
           name,
           category,
           ownerName,
+          greeting,
           signOff,
+          bannedPhrases: parsedBannedPhrases,
           contactLine,
           allowedOffers,
           description,
@@ -85,6 +93,10 @@ export default function SettingsTab({ ws, refresh, onNote }: SettingsTabProps) {
       });
       const data = await res.json();
       onNote(res.ok ? "Business profile saved." : data.error);
+      if (res.ok) {
+        setGreeting(greeting.trim().slice(0, 120));
+        setBannedPhrasesText(parsedBannedPhrases.join("\n"));
+      }
       await refresh();
     } finally {
       setBusy(false);
@@ -252,6 +264,20 @@ export default function SettingsTab({ ws, refresh, onNote }: SettingsTabProps) {
               />
             </fieldset>
           </div>
+          <fieldset className="fieldset">
+            <legend className="fieldset-legend rd-kicker">Greeting</legend>
+            <input
+              id="st-greeting"
+              className="input w-full"
+              aria-label="Greeting"
+              maxLength={120}
+              value={greeting}
+              onChange={(e) => setGreeting(e.target.value)}
+            />
+            <p className="mt-1.5 text-xs text-[#4B5563]">
+              Prepended when you copy a reply if the reply does not already start with it.
+            </p>
+          </fieldset>
           <div className="grid gap-4 sm:grid-cols-2">
             <fieldset className="fieldset">
               <legend className="fieldset-legend rd-kicker">Sign-off</legend>
@@ -274,6 +300,21 @@ export default function SettingsTab({ ws, refresh, onNote }: SettingsTabProps) {
               />
             </fieldset>
           </div>
+          <fieldset className="fieldset">
+            <legend className="fieldset-legend rd-kicker">Never say</legend>
+            <textarea
+              id="st-never-say"
+              className="textarea w-full min-h-[88px] font-mono text-xs"
+              aria-label="Never say"
+              placeholder={"One phrase per line, e.g. best in town"}
+              value={bannedPhrasesText}
+              onChange={(e) => setBannedPhrasesText(e.target.value)}
+            />
+            <p className="mt-1.5 text-xs text-[#4B5563]">
+              One phrase per line, up to 20. The draft editor shows a non-blocking warning if a draft
+              uses one of these phrases. It never edits the AI prompt.
+            </p>
+          </fieldset>
           <fieldset className="fieldset">
             <legend className="fieldset-legend rd-kicker">Offers you allow in replies</legend>
             <input

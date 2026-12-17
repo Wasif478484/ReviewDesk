@@ -70,6 +70,21 @@ function resolveTone(settingsBlock: string | null, override?: Tone): Tone {
   return "warm";
 }
 
+/** Rough language tag for mock mode so the desk filters behave like live triage. */
+function detectMockLanguage(text: string): string {
+  if (/[\u0600-\u06FF]/.test(text)) {
+    return /[\u0679\u0688\u0691\u06BA\u06BE\u06D2\u06D3]/.test(text) ? "Urdu" : "Arabic";
+  }
+  if (
+    /\b(khana|tha|thi|bahut|bohat|accha|acha|lekin|mila|mujhe|nahi|kya|hai|aur|bura|thanda|tabiyat|kharab|hamari|meri|aap|shukriya|afsos|mein|hain)\b/i.test(
+      text,
+    )
+  ) {
+    return "Roman Urdu";
+  }
+  return "English";
+}
+
 function draftByTone(
   sentiment: "positive" | "negative" | "mixed",
   tone: Tone,
@@ -104,6 +119,7 @@ export function mockResponse(
   const reviewText = extractReviewText(user);
   const signOff = resolveSignOff(businessBlock, opts?.profile);
   const tone = resolveTone(settingsBlock, opts?.tone);
+  const reviewLanguage = detectMockLanguage(reviewText);
 
   let result: TriageResult;
   if (/health|doctor|sick|legal|sue/i.test(reviewText)) {
@@ -112,7 +128,7 @@ export function mockResponse(
       sentiment: "negative",
       flags: ["health"],
       reason: "Needs owner review.",
-      review_language: "English",
+      review_language: reviewLanguage,
       language_used: "none",
       draft_reply: null,
       review_translation: null,
@@ -126,7 +142,7 @@ export function mockResponse(
       sentiment: "negative",
       flags: ["spam"],
       reason: "Appears to be spam.",
-      review_language: "English",
+      review_language: reviewLanguage,
       language_used: "none",
       draft_reply: null,
       review_translation: null,
@@ -140,7 +156,7 @@ export function mockResponse(
       sentiment: "positive",
       flags: [],
       reason: "Positive feedback.",
-      review_language: "English",
+      review_language: reviewLanguage,
       language_used: "English",
       draft_reply: draftByTone("positive", tone, signOff),
       review_translation: null,
@@ -154,7 +170,7 @@ export function mockResponse(
       sentiment: "negative",
       flags: [],
       reason: "Genuine complaint.",
-      review_language: "English",
+      review_language: reviewLanguage,
       language_used: "English",
       draft_reply: draftByTone("negative", tone, signOff),
       review_translation: null,
@@ -168,7 +184,7 @@ export function mockResponse(
       sentiment: "mixed",
       flags: [],
       reason: "Mixed feedback.",
-      review_language: "English",
+      review_language: reviewLanguage,
       language_used: "English",
       draft_reply: draftByTone("mixed", tone, signOff),
       review_translation: null,

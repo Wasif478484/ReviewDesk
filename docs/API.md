@@ -145,6 +145,20 @@ rule touched.
 GET /api/health
 ```
 
+The public response is minimal:
+
+```json
+{
+  "ok": true,
+  "service": "reviewdesk",
+  "timestamp": "2026-10-20T12:00:00.000Z"
+}
+```
+
+Detailed checks are returned only to requests that send
+`x-health-token: <HEALTH_CHECK_TOKEN>` (when `HEALTH_CHECK_TOKEN` is set)
+or carry a signed-in owner session:
+
 ```json
 {
   "ok": true,
@@ -161,5 +175,7 @@ GET /api/health
 ```
 
 `200` when the database is reachable. `503` when it is not. The optional
-integrations are reported but do not fail the check. No credential ever
-appears in the response.
+integrations are reported in the detailed view but do not fail the check. A
+database error message appears only in the gated response and is logged on
+the server; the public response never includes it. No credential ever appears
+in the response.

@@ -7,6 +7,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- RFC 4180 CSV import (`src/lib/csv-import.ts`) with quoted commas, escaped
+  quotes, multiline fields, BOM handling, strict 1-5 star validation, and
+  500 KB / 500 row limits. Imported reviews carry the caller's
+  `organizationId`, and exported reviews round-trip exactly.
+- Brand voice: greeting, sign-off, and a "never say" list (up to 20 phrases)
+  on the business profile. Drafts show a non-blocking warning when they use a
+  banned phrase, and copying can prepend the greeting.
+- Desk UX: quick-filter pills (Hold, Check Facts, 1-2★ Unreplied, Roman
+  Urdu), `>24h` unreplied age badges, a pinned side-by-side translation panel
+  when translations exist, and one-click "Copy & Mark Recorded" with an
+  inline Undo toast.
+- Ledger weekly summary with RFC 4180 CSV export and a print view.
+- Unit tests for CSV parsing/round-trip, brand-voice helpers, and credential
+  crypto, plus a Playwright E2E smoke suite (`npm run test:e2e`) covering the
+  demo path and CSV export/import round-trip.
+
+### Changed
+
+- The inbox queue and full triage table default to urgency order (holds
+  first, then priority, with unreplied reviews before replied ones).
+- `GET /api/health` returns only `{ ok, service, timestamp }` publicly;
+  detailed checks require `x-health-token` matching `HEALTH_CHECK_TOKEN` or
+  a signed-in session.
+- Login validates email/password before bcrypt and rate-limits failed
+  attempts per IP and per email (in-memory; use Redis/Upstash for
+  multi-instance deployments).
+- Session signing and credential encryption share one strict
+  `getAppSecretBytes()` derivation; existing sessions require one fresh
+  sign-in after upgrade.
+- Mock triage tags Urdu, Arabic, and Roman Urdu reviews in `reviewLanguage`.
+
+### Security
+
+- Production no longer logs full verification/reset emails or returns
+  `devLink` when SMTP is unconfigured; SMTP transport now sets connection,
+  greeting, and socket timeouts.
+- `decrypt()` rejects malformed ciphertext payloads before slicing the GCM
+  tag.
+
 ### Changed
 
 - The default branch is now \main\, renamed from \master\. GitHub has used
